@@ -1,0 +1,21 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8099
+  },
+  "database": {
+    "server": "127.0.0.1",
+    "port": 1688,
+    "user": "sa",
+    "password": "<YOUR_DB_PASSWORD>",
+    "database": "AXData",
+    "tdsVersion": "7_1"
+  },
+  "query": {
+    "defaultPageSize": 50,
+    "maxPageSize": 200
+  },
+  "export": {
+    "maxRows": 50000
+  }
+}

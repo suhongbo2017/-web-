@@ -1,0 +1,638 @@
+'use strict';
+
+const path = require('path');
+const express = require('express');
+const { sql, query, closePool, config, dbInfo } = require('./lib/db');
+
+const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+app.use(express.static(PUBLIC_DIR, { maxAge: 0, etag: true }));
+
+const DEFAULT_PAGE_SIZE = Number(config.query && config.query.defaultPageSize) || 50;
+const MAX_PAGE_SIZE = Number(config.query && config.query.maxPageSize) || 200;
+const MAX_PAGE = 10000;
+const EXPORT_MAX_ROWS = Number(config.export && config.export.maxRows) || 50000;
+const MAX_DATETIME = 253402300799999;
+
+function HttpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+function asyncHandler(fn) {
+  return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+// 数据库 datetime 通过 tedious（useUTC=true）读为 Date，UTC 字段即库内墙上时间。
+function fmtDateTime(d) {
+  if (!d) return null;
+  if (typeof d === 'string') return d;
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ` +
+    `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+}
+
+function fmtDate(d) {
+  if (!d) return null;
+  if (typeof d === 'string') return d;
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+function fmtLocalDateTime(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ` +
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+function toYmdHms(d) {
+  return `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())} ` +
+    `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+}
+
+function escLike(s) {
+  return s.replace(/[\\%_\[]/g, '\\$&');
+}
+
+function strParam(req, name, maxLen = 100) {
+  const v = req.query[name];
+  if (v === undefined || v === null) return '';
+  if (typeof v !== 'string') throw HttpError(400, `${name} 参数必须是单个字符串`);
+  const trimmed = v.trim();
+  if (trimmed.length > maxLen) throw HttpError(400, `${name} 参数过长（最多 ${maxLen} 字符）`);
+  return trimmed;
+}
+
+function intParam(req, name, { min = 0, max = 2147483647 } = {}) {
+  const v = req.query[name];
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || !/^\d+$/.test(v)) {
+    throw HttpError(400, `${name} 参数必须是非负整数`);
+  }
+  const n = Number(v);
+  if (!Number.isSafeInteger(n) || n < min || n > max) {
+    throw HttpError(400, `${name} 参数超出范围（${min}-${max}）`);
+  }
+  return n;
+}
+
+function getPaging(req) {
+  const page = intParam(req, 'page', { min: 1, max: MAX_PAGE });
+  const pageSize = intParam(req, 'pageSize', { min: 1, max: MAX_PAGE_SIZE });
+  const p = page === null ? 1 : page;
+  const size = pageSize === null ? Math.min(DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE) : pageSize;
+  return { page: p, pageSize: size, offset: (p - 1) * size };
+}
+
+function parseDateBound(value, name, isEnd) {
+  if (!value) return null;
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(value);
+  if (!m) {
+    throw HttpError(400, `${name} 时间格式无效，应为 YYYY-MM-DD 或 YYYY-MM-DD HH:mm[:ss]`);
+  }
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const hasTime = m[4] !== undefined;
+  const h = hasTime ? Number(m[4]) : 0;
+  const mi = hasTime ? Number(m[5]) : 0;
+  const s = hasTime && m[6] !== undefined ? Number(m[6]) : 0;
+  const dt = new Date(Date.UTC(y, mo - 1, d, h, mi, s));
+  if (
+    dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d ||
+    dt.getUTCHours() !== h || dt.getUTCMinutes() !== mi || dt.getUTCSeconds() !== s ||
+    dt.getTime() > MAX_DATETIME
+  ) {
+    throw HttpError(400, `${name} 时间值无效`);
+  }
+  if (isEnd && !hasTime) {
+    const next = new Date(dt.getTime() + 86400000);
+    return { value: toYmdHms(next), exclusive: true };
+  }
+  return { value: toYmdHms(dt), exclusive: false };
+}
+
+function getStatusFilter(req) {
+  const status = strParam(req, 'status', 20);
+  if (!status) return { where: [], params: [] };
+  const map = {
+    active: 'e.Deleted = 0 AND e.EmpEnable = 1 AND ISNULL(e.isBlackCard, 0) = 0',
+    disabled: 'e.Deleted = 0 AND e.EmpEnable = 0',
+    deleted: 'e.Deleted = 1',
+    blacklist: 'ISNULL(e.isBlackCard, 0) = 1'
+  };
+  if (!map[status]) throw HttpError(400, 'status 参数无效（active/disabled/deleted/blacklist）');
+  return { where: [map[status]], params: [] };
+}
+
+function empState(row) {
+  if (row.Deleted) return { stateCode: 'deleted', state: '已删除' };
+  if (row.EmpEnable === false) return { stateCode: 'disabled', state: '停用' };
+  if (row.isBlackCard) return { stateCode: 'blacklist', state: '黑名单' };
+  return { stateCode: 'active', state: '正常' };
+}
+
+function formatDoorName(raw, doorId) {
+  if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+    const text = String(raw).trim();
+    if (text.startsWith('{')) {
+      try {
+        const j = JSON.parse(text);
+        if (j && typeof j === 'object') {
+          const parts = [j.In, j.Out].filter((x) => x !== undefined && x !== null && String(x).trim() !== '');
+          if (parts.length) return parts.join(' / ');
+          if (j.Name) return String(j.Name);
+        }
+      } catch (err) {
+        // 非 JSON，按原文显示
+      }
+    } else {
+      return text;
+    }
+  }
+  return doorId !== null && doorId !== undefined ? `门#${doorId}` : '—';
+}
+
+function mapEvent(r) {
+  return {
+    eventId: r.EventID,
+    time: fmtDateTime(r.EventTime),
+    employeeId: r.EmployeeID || null,
+    employeeName: r.EmployeeName || null,
+    employeeCode: r.EmployeeCode || null,
+    cardNo: r.CardNo || null,
+    doorId: r.DoorID,
+    doorName: formatDoorName(r.DoorRawName, r.DoorID),
+    controlId: r.ControlID,
+    controlName: r.ControlName || (r.ControlID ? `控制器#${r.ControlID}` : null),
+    eventType: r.EventType,
+    eventTypeName: r.EventTypeName || `类型#${r.EventType}`,
+    reader: r.Reader === undefined ? null : r.Reader,
+    photo: r.PhotoFileName || null,
+    note: r.Note || null
+  };
+}
+
+function buildEventFilter(req) {
+  const where = [];
+  const params = [];
+  const add = (name, type, value) => {
+    params.push({ name, type, value });
+    return `@${name}`;
+  };
+
+  const fromRaw = strParam(req, 'from', 32);
+  const toRaw = strParam(req, 'to', 32);
+  const from = fromRaw ? parseDateBound(fromRaw, 'from', false) : null;
+  const to = toRaw ? parseDateBound(toRaw, 'to', true) : null;
+  if (from && to && from.value >= to.value) {
+    throw HttpError(400, '开始时间必须早于结束时间');
+  }
+  if (from) where.push(`e.EventTime >= ${add('fromTime', sql.VarChar(20), from.value)}`);
+  if (to) where.push(`e.EventTime ${to.exclusive ? '<' : '<='} ${add('toTime', sql.VarChar(20), to.value)}`);
+
+  const q = strParam(req, 'q', 50);
+  if (q) {
+    const like = add('q', sql.NVarChar(120), `%${escLike(q)}%`);
+    where.push(`(emp.EmployeeName LIKE ${like} ESCAPE '\\' OR emp.EmployeeCode LIKE ${like} ESCAPE '\\')`);
+  }
+
+  const card = strParam(req, 'card', 50);
+  if (card) {
+    const like = add('card', sql.NVarChar(120), `%${escLike(card)}%`);
+    where.push(`e.CardNo LIKE ${like} ESCAPE '\\'`);
+  }
+
+  const door = intParam(req, 'door', { min: 0, max: 2147483647 });
+  if (door !== null) where.push(`e.DoorID = ${add('door', sql.Int, door)}`);
+
+  const eventType = intParam(req, 'eventType', { min: 0, max: 32000 });
+  if (eventType !== null) where.push(`e.EventType = ${add('eventType', sql.Int, eventType)}`);
+
+  return { whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+}
+
+async function fetchDoors() {
+  const rows = await query(`
+    SELECT d.DoorID, d.DoorName, d.ControlID, d.DoorEnable, d.DoorVisible, d.DoorAddress,
+           d.OpenTime, d.CloseOutTime, d.PassBack,
+           c.Name AS ControlName, c.IP, c.port, c.Serial, c.Online, c.Enable AS ControlEnable, c.TimeTamp
+    FROM TDoor d
+    LEFT JOIN TControl c ON c.ControlID = d.ControlID
+    ORDER BY d.DoorID`);
+  return rows.map((r) => ({
+    doorId: r.DoorID,
+    name: formatDoorName(r.DoorName, r.DoorID),
+    rawName: r.DoorName,
+    controlId: r.ControlID,
+    controlName: r.ControlName || (r.ControlID ? `控制器#${r.ControlID}` : null),
+    ip: r.IP || null,
+    port: r.port === undefined ? null : r.port,
+    serial: r.Serial || null,
+    doorEnable: !!r.DoorEnable,
+    doorVisible: !!r.DoorVisible,
+    doorAddress: r.DoorAddress,
+    openTime: r.OpenTime,
+    closeOutTime: r.CloseOutTime,
+    passBack: !!r.PassBack,
+    online: !!r.Online,
+    controlEnable: !!r.ControlEnable,
+    lastUpdate: fmtDateTime(r.TimeTamp)
+  }));
+}
+
+async function fetchControls() {
+  const rows = await query(`
+    SELECT ControlID, Name, Code, Serial, Type, Enable, Online, IP, port, TimeTamp, DoorOpen
+    FROM TControl
+    ORDER BY ControlID`);
+  return rows.map((r) => ({
+    controlId: r.ControlID,
+    name: r.Name || `控制器#${r.ControlID}`,
+    code: r.Code || null,
+    serial: r.Serial || null,
+    type: r.Type,
+    enable: !!r.Enable,
+    online: !!r.Online,
+    ip: r.IP || null,
+    port: r.port === undefined ? null : r.port,
+    lastUpdate: fmtDateTime(r.TimeTamp),
+    doorOpen: r.DoorOpen
+  }));
+}
+
+// ---------------- API ----------------
+
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return res.status(405).json({ error: '只读服务仅支持 GET 请求' });
+  }
+  next();
+});
+
+app.get('/api/health', asyncHandler(async (req, res) => {
+  const rows = await query('SELECT 1 AS ok, DB_NAME() AS dbName');
+  res.json({
+    ok: true,
+    db: { ...dbInfo, name: rows[0] && rows[0].dbName },
+    readonly: true,
+    serverTime: fmtLocalDateTime(new Date())
+  });
+}));
+
+app.get('/api/overview', asyncHandler(async (req, res) => {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+  const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0);
+  const d0 = `${todayStart.getFullYear()}${pad2(todayStart.getMonth() + 1)}${pad2(todayStart.getDate())} 00:00:00`;
+  const d1 = `${tomorrowStart.getFullYear()}${pad2(tomorrowStart.getMonth() + 1)}${pad2(tomorrowStart.getDate())} 00:00:00`;
+  const todayDate = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+
+  const [empRows, cardRows, todayRows, latestRows, controlRows, doorRows] = await Promise.all([
+    query(`SELECT COUNT(*) AS total,
+                  ISNULL(SUM(CASE WHEN Deleted = 0 AND EmpEnable = 1 THEN 1 ELSE 0 END), 0) AS active,
+                  ISNULL(SUM(CASE WHEN Deleted = 0 AND EmpEnable = 0 THEN 1 ELSE 0 END), 0) AS disabled,
+                  ISNULL(SUM(CASE WHEN Deleted = 1 THEN 1 ELSE 0 END), 0) AS deleted
+           FROM TEmployee`),
+    query(`SELECT COUNT(DISTINCT CardNo) AS total
+           FROM TEmployee
+           WHERE CardNo IS NOT NULL AND CardNo <> '' AND Deleted = 0`),
+    query(`SELECT COUNT(*) AS today
+           FROM TEvent
+           WHERE EventTime >= @d0 AND EventTime < @d1`, [
+      { name: 'd0', type: sql.VarChar(20), value: d0 },
+      { name: 'd1', type: sql.VarChar(20), value: d1 }
+    ]),
+    query(`SELECT TOP 1 EventTime FROM TEvent ORDER BY EventID DESC`),
+    query(`SELECT COUNT(*) AS total,
+                  ISNULL(SUM(CASE WHEN Online = 1 THEN 1 ELSE 0 END), 0) AS online,
+                  ISNULL(SUM(CASE WHEN Enable = 1 THEN 1 ELSE 0 END), 0) AS enabled
+           FROM TControl`),
+    query(`SELECT COUNT(*) AS total,
+                  ISNULL(SUM(CASE WHEN DoorEnable = 1 THEN 1 ELSE 0 END), 0) AS enabled
+           FROM TDoor`)
+  ]);
+
+  const e = empRows[0] || {};
+  const c = controlRows[0] || {};
+  const d = doorRows[0] || {};
+  res.json({
+    generatedAt: fmtLocalDateTime(now),
+    today: {
+      date: todayDate,
+      events: (todayRows[0] && todayRows[0].today) || 0,
+      latestEventTime: latestRows[0] ? fmtDateTime(latestRows[0].EventTime) : null
+    },
+    employees: {
+      total: e.total || 0,
+      active: e.active || 0,
+      disabled: e.disabled || 0,
+      deleted: e.deleted || 0
+    },
+    cards: {
+      total: (cardRows[0] && cardRows[0].total) || 0
+    },
+    devices: {
+      controlsTotal: c.total || 0,
+      controlsOnline: c.online || 0,
+      controlsEnabled: c.enabled || 0,
+      doorsTotal: d.total || 0,
+      doorsEnabled: d.enabled || 0
+    }
+  });
+}));
+
+app.get('/api/meta', asyncHandler(async (req, res) => {
+  const [deptRows, doors, eventDoorRows, typeRows] = await Promise.all([
+    query(`SELECT DeptID, DeptName FROM TDeptA ORDER BY DeptID`),
+    fetchDoors(),
+    query(`SELECT DISTINCT DoorID FROM TEvent ORDER BY DoorID`),
+    query(`
+      SELECT DISTINCT e.EventType, t.Event AS EventName
+      FROM TEvent e
+      LEFT JOIN TEventType t ON t.EventID = e.EventType
+      ORDER BY e.EventType`)
+  ]);
+
+  const known = new Set(doors.map((d) => d.doorId));
+  const filterDoors = doors.map((d) => ({ doorId: d.doorId, name: d.name, historical: false }));
+  for (const r of eventDoorRows) {
+    if (!known.has(r.DoorID)) {
+      filterDoors.push({ doorId: r.DoorID, name: `门#${r.DoorID}（历史）`, historical: true });
+    }
+  }
+  filterDoors.sort((a, b) => a.doorId - b.doorId);
+
+  res.json({
+    departments: deptRows.map((r) => ({ deptId: r.DeptID, name: r.DeptName || `部门#${r.DeptID}` })),
+    doors: filterDoors,
+    eventTypes: typeRows.map((r) => ({
+      eventType: r.EventType,
+      name: r.EventName || `类型#${r.EventType}`
+    }))
+  });
+}));
+
+app.get('/api/events', asyncHandler(async (req, res) => {
+  const paging = getPaging(req);
+  const { whereSql, params } = buildEventFilter(req);
+
+  const countRows = await query(
+    `SELECT COUNT(*) AS total
+     FROM TEvent e
+     LEFT JOIN TEmployee emp ON emp.EmployeeID = e.EmployeeID
+     ${whereSql}`,
+    params
+  );
+  const total = (countRows[0] && countRows[0].total) || 0;
+
+  const topN = paging.offset + paging.pageSize;
+  const rows = await query(
+    `SELECT * FROM (
+       SELECT TOP ${topN}
+         e.EventID, e.EventTime, e.EmployeeID, e.CardNo, e.DoorID, e.ControlID, e.Reader,
+         e.EventType, e.PhotoFileName, e.Note,
+         emp.EmployeeName, emp.EmployeeCode,
+         t.Event AS EventTypeName,
+         d.DoorName AS DoorRawName,
+         c.Name AS ControlName
+       FROM TEvent e
+       LEFT JOIN TEmployee emp ON emp.EmployeeID = e.EmployeeID
+       LEFT JOIN TEventType t ON t.EventID = e.EventType
+       LEFT JOIN TDoor d ON d.DoorID = e.DoorID
+       LEFT JOIN TControl c ON c.ControlID = e.ControlID
+       ${whereSql}
+       ORDER BY e.EventTime DESC, e.EventID DESC
+     ) AS p
+     ORDER BY p.EventTime ASC, p.EventID ASC`,
+    params
+  );
+  rows.reverse();
+  const pageRows = rows.slice(paging.offset, paging.offset + paging.pageSize);
+
+  res.json({
+    page: paging.page,
+    pageSize: paging.pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / paging.pageSize)),
+    rows: pageRows.map(mapEvent)
+  });
+}));
+
+function csvCell(v) {
+  if (v === null || v === undefined) return '';
+  const s = String(v);
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+app.get('/api/events.csv', asyncHandler(async (req, res) => {
+  const { whereSql, params } = buildEventFilter(req);
+  const rows = await query(
+    `SELECT TOP ${EXPORT_MAX_ROWS + 1}
+       e.EventID, e.EventTime, e.EmployeeID, e.CardNo, e.DoorID, e.ControlID, e.Reader,
+       e.EventType, e.PhotoFileName, e.Note,
+       emp.EmployeeName, emp.EmployeeCode,
+       t.Event AS EventTypeName,
+       d.DoorName AS DoorRawName,
+       c.Name AS ControlName
+     FROM TEvent e
+     LEFT JOIN TEmployee emp ON emp.EmployeeID = e.EmployeeID
+     LEFT JOIN TEventType t ON t.EventID = e.EventType
+     LEFT JOIN TDoor d ON d.DoorID = e.DoorID
+     LEFT JOIN TControl c ON c.ControlID = e.ControlID
+     ${whereSql}
+     ORDER BY e.EventTime DESC, e.EventID DESC`,
+    params
+  );
+  const truncated = rows.length > EXPORT_MAX_ROWS;
+  const list = truncated ? rows.slice(0, EXPORT_MAX_ROWS) : rows;
+
+  const header = ['记录ID', '时间', '人员ID', '姓名', '工号', '卡号', '门ID', '门名',
+    '控制器ID', '控制器', '事件类型ID', '事件类型', '照片文件', '备注'];
+  const lines = [header.map(csvCell).join(',')];
+  for (const r of list) {
+    const m = mapEvent(r);
+    lines.push([
+      m.eventId, m.time, m.employeeId, m.employeeName, m.employeeCode, m.cardNo,
+      m.doorId, m.doorName, m.controlId, m.controlName, m.eventType, m.eventTypeName,
+      m.photo, m.note
+    ].map(csvCell).join(','));
+  }
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="events_${stamp}.csv"`);
+  res.setHeader('X-Export-Rows', String(list.length));
+  res.setHeader('X-Export-Truncated', truncated ? 'true' : 'false');
+  res.send('\uFEFF' + lines.join('\r\n') + '\r\n');
+}));
+
+app.get('/api/employees', asyncHandler(async (req, res) => {
+  const paging = getPaging(req);
+  const where = [];
+  const params = [];
+  const add = (name, type, value) => {
+    params.push({ name, type, value });
+    return `@${name}`;
+  };
+
+  const q = strParam(req, 'q', 50);
+  if (q) {
+    const like = add('q', sql.NVarChar(120), `%${escLike(q)}%`);
+    where.push(`(e.EmployeeName LIKE ${like} ESCAPE '\\' OR e.EmployeeCode LIKE ${like} ESCAPE '\\' OR e.CardNo LIKE ${like} ESCAPE '\\')`);
+  }
+  const dept = intParam(req, 'dept', { min: 0, max: 2147483647 });
+  if (dept !== null) where.push(`e.DeptID = ${add('dept', sql.Int, dept)}`);
+  const st = getStatusFilter(req);
+  where.push(...st.where);
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+  const countRows = await query(`SELECT COUNT(*) AS total FROM TEmployee e ${whereSql}`, params);
+  const total = (countRows[0] && countRows[0].total) || 0;
+
+  const topN = paging.offset + paging.pageSize;
+  const rows = await query(
+    `SELECT * FROM (
+       SELECT TOP ${topN}
+         e.EmployeeID, e.EmployeeCode, e.EmployeeName, e.CardNo, e.DeptID,
+         e.EmpEnable, e.Deleted, e.Leave, e.isBlackCard, e.Status, e.RegDate, e.EndDate, e.Note1,
+         d.DeptName
+       FROM TEmployee e
+       LEFT JOIN TDeptA d ON d.DeptID = e.DeptID
+       ${whereSql}
+       ORDER BY e.EmployeeID ASC
+     ) AS p
+     ORDER BY p.EmployeeID DESC`,
+    params
+  );
+  rows.reverse();
+  const pageRows = rows.slice(paging.offset, paging.offset + paging.pageSize);
+
+  res.json({
+    page: paging.page,
+    pageSize: paging.pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / paging.pageSize)),
+    rows: pageRows.map((r) => ({
+      employeeId: r.EmployeeID,
+      employeeCode: r.EmployeeCode || null,
+      employeeName: r.EmployeeName || null,
+      cardNo: r.CardNo || null,
+      deptId: r.DeptID,
+      deptName: r.DeptName || (r.DeptID ? `部门#${r.DeptID}` : '未分配'),
+      ...empState(r),
+      leave: !!r.Leave,
+      status: r.Status,
+      regDate: fmtDate(r.RegDate),
+      endDate: fmtDate(r.EndDate),
+      note: r.Note1 || null
+    }))
+  });
+}));
+
+app.get('/api/cards', asyncHandler(async (req, res) => {
+  const paging = getPaging(req);
+  const where = [`e.CardNo IS NOT NULL`, `e.CardNo <> ''`];
+  const params = [];
+  const add = (name, type, value) => {
+    params.push({ name, type, value });
+    return `@${name}`;
+  };
+
+  const q = strParam(req, 'q', 50);
+  if (q) {
+    const like = add('q', sql.NVarChar(120), `%${escLike(q)}%`);
+    where.push(`(e.CardNo LIKE ${like} ESCAPE '\\' OR e.EmployeeName LIKE ${like} ESCAPE '\\' OR e.EmployeeCode LIKE ${like} ESCAPE '\\')`);
+  }
+  const st = getStatusFilter(req);
+  where.push(...st.where);
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+
+  const countRows = await query(`SELECT COUNT(*) AS total FROM TEmployee e ${whereSql}`, params);
+  const total = (countRows[0] && countRows[0].total) || 0;
+
+  const topN = paging.offset + paging.pageSize;
+  const rows = await query(
+    `SELECT * FROM (
+       SELECT TOP ${topN}
+         e.EmployeeID, e.EmployeeCode, e.EmployeeName, e.CardNo, e.DeptID,
+         e.EmpEnable, e.Deleted, e.isBlackCard, e.RegDate, e.EndDate,
+         d.DeptName
+       FROM TEmployee e
+       LEFT JOIN TDeptA d ON d.DeptID = e.DeptID
+       ${whereSql}
+       ORDER BY e.EmployeeID ASC
+     ) AS p
+     ORDER BY p.EmployeeID DESC`,
+    params
+  );
+  rows.reverse();
+  const pageRows = rows.slice(paging.offset, paging.offset + paging.pageSize);
+
+  res.json({
+    page: paging.page,
+    pageSize: paging.pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / paging.pageSize)),
+    rows: pageRows.map((r) => ({
+      cardNo: r.CardNo,
+      employeeId: r.EmployeeID,
+      employeeName: r.EmployeeName || null,
+      employeeCode: r.EmployeeCode || null,
+      deptName: r.DeptName || (r.DeptID ? `部门#${r.DeptID}` : '未分配'),
+      ...empState(r),
+      regDate: fmtDate(r.RegDate),
+      endDate: fmtDate(r.EndDate)
+    }))
+  });
+}));
+
+app.get('/api/doors', asyncHandler(async (req, res) => {
+  const [doors, controls] = await Promise.all([fetchDoors(), fetchControls()]);
+  res.json({ doors, controls });
+}));
+
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: '接口不存在' });
+});
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || 500;
+  if (status >= 500) {
+    console.error(`[access-control] 请求失败 ${req.method} ${req.originalUrl}: ${err.message}`);
+  }
+  res.status(status).json({
+    error: status >= 500 ? '查询失败，请检查服务日志或数据库连接' : err.message
+  });
+});
+
+const HOST = (config.server && config.server.host) || '127.0.0.1';
+const PORT = Number(config.server && config.server.port) || 8099;
+
+let server = null;
+if (require.main === module) {
+  server = app.listen(PORT, HOST, () => {
+    console.log(`[access-control] 只读门禁查询服务已启动: http://${HOST}:${PORT}  (DB ${dbInfo.server}:${dbInfo.port}/${dbInfo.database})`);
+  });
+  const shutdown = () => {
+    if (server) server.close();
+    closePool().finally(() => process.exit(0));
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+module.exports = app;

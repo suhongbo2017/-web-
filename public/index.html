@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>门禁数据查询（只读）</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">门</div>
+      <div>
+        <h1>门禁数据查询</h1>
+        <p class="sub">只读 · 数据库 AXData（SQL Server 2000）</p>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="功能导航">
+      <button type="button" data-view="overview" class="active">概览</button>
+      <button type="button" data-view="events">进出记录</button>
+      <button type="button" data-view="employees">人员</button>
+      <button type="button" data-view="cards">卡片</button>
+      <button type="button" data-view="doors">门 / 设备</button>
+    </nav>
+  </header>
+
+  <main>
+    <div id="alert" class="alert hidden" role="alert"></div>
+
+    <section id="view-overview" class="view active">
+      <div class="stats" id="overview-stats"></div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>最近进出记录</h2>
+          <button type="button" class="link-btn" data-goto="events">查看全部 →</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th><th>人员</th><th>工号</th><th>卡号</th><th>门</th><th>事件类型</th><th>照片文件</th>
+              </tr>
+            </thead>
+            <tbody id="overview-recent"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-events" class="view">
+      <form class="panel filters" id="events-form">
+        <div class="filter-grid">
+          <label>开始时间
+            <input type="datetime-local" name="from" step="1">
+          </label>
+          <label>结束时间
+            <input type="datetime-local" name="to" step="1">
+          </label>
+          <label>人员（姓名 / 工号）
+            <input type="text" name="q" placeholder="如 张三 / 10010" maxlength="50">
+          </label>
+          <label>卡号
+            <input type="text" name="card" placeholder="支持部分匹配" maxlength="50">
+          </label>
+          <label>门
+            <select name="door" id="filter-door">
+              <option value="">全部门</option>
+            </select>
+          </label>
+          <label>事件类型
+            <select name="eventType" id="filter-event-type">
+              <option value="">全部类型</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-actions">
+          <button type="submit" class="btn primary">查询</button>
+          <button type="button" class="btn" id="events-reset">重置</button>
+          <button type="button" class="btn" id="events-export">导出 CSV</button>
+          <span class="hint" id="export-note"></span>
+          <span class="hint">照片列显示库内文件名/路径（EventPhoto 目录当前无文件，不显示缩略图）；CSV 最多导出 50000 条。</span>
+        </div>
+      </form>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>进出记录</h2>
+          <span class="meta" id="events-meta"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th><th>人员</th><th>工号</th><th>卡号</th><th>门</th><th>事件类型</th><th>照片文件</th><th>记录ID</th>
+              </tr>
+            </thead>
+            <tbody id="events-body"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="events-pager"></div>
+      </div>
+    </section>
+
+    <section id="view-employees" class="view">
+      <form class="panel filters" id="employees-form">
+        <div class="filter-grid">
+          <label>关键字
+            <input type="text" name="q" placeholder="姓名 / 工号 / 卡号" maxlength="50">
+          </label>
+          <label>部门
+            <select name="dept" id="filter-dept">
+              <option value="">全部部门</option>
+            </select>
+          </label>
+          <label>状态
+            <select name="status">
+              <option value="">全部状态</option>
+              <option value="active">正常</option>
+              <option value="disabled">停用</option>
+              <option value="blacklist">黑名单</option>
+              <option value="deleted">已删除</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-actions">
+          <button type="submit" class="btn primary">查询</button>
+          <button type="button" class="btn" id="employees-reset">重置</button>
+        </div>
+      </form>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>人员</h2>
+          <span class="meta" id="employees-meta"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>工号</th><th>姓名</th><th>卡号</th><th>部门</th><th>状态</th><th>登记日期</th><th>有效期至</th>
+              </tr>
+            </thead>
+            <tbody id="employees-body"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="employees-pager"></div>
+      </div>
+    </section>
+
+    <section id="view-cards" class="view">
+      <form class="panel filters" id="cards-form">
+        <div class="filter-grid">
+          <label>关键字
+            <input type="text" name="q" placeholder="卡号 / 持有人 / 工号" maxlength="50">
+          </label>
+          <label>状态
+            <select name="status">
+              <option value="">全部状态</option>
+              <option value="active">正常</option>
+              <option value="disabled">停用</option>
+              <option value="blacklist">黑名单</option>
+              <option value="deleted">已删除</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-actions">
+          <button type="submit" class="btn primary">查询</button>
+          <button type="button" class="btn" id="cards-reset">重置</button>
+          <span class="hint">库内无独立卡表，卡片来自人员表 TEmployee.CardNo（一人一卡）。</span>
+        </div>
+      </form>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>卡片</h2>
+          <span class="meta" id="cards-meta"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>卡号</th><th>持有人</th><th>工号</th><th>部门</th><th>状态</th><th>有效期至</th>
+              </tr>
+            </thead>
+            <tbody id="cards-body"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="cards-pager"></div>
+      </div>
+    </section>
+
+    <section id="view-doors" class="view">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>门列表（TDoor）</h2>
+          <span class="meta" id="doors-meta"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>门ID</th><th>门名称</th><th>控制器</th><th>IP : 端口</th><th>门启用</th><th>控制器在线</th><th>最后更新</th>
+              </tr>
+            </thead>
+            <tbody id="doors-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>控制器 / 设备（TControl）</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>名称</th><th>序列号</th><th>类型</th><th>IP : 端口</th><th>启用</th><th>在线</th><th>最后更新</th>
+              </tr>
+            </thead>
+            <tbody id="controls-body"></tbody>
+          </table>
+        </div>
+        <p class="note">“在线”来自数据库 TControl.Online 字段，更新时间见“最后更新”；本服务不连接任何门禁设备，不做实时探测。</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    只读查询服务 · 数据来源 AXData · 不修改任何门禁数据或现有门禁软件文件
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
