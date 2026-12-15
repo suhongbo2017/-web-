@@ -25,12 +25,29 @@
 
   function showError(msg) {
     const el = $('#alert');
+    el.className = 'alert';
     el.textContent = msg;
-    el.classList.remove('hidden');
+  }
+
+  function showNotice(msg) {
+    const el = $('#alert');
+    el.className = 'alert success';
+    el.textContent = msg;
   }
 
   function clearError() {
-    $('#alert').classList.add('hidden');
+    const el = $('#alert');
+    el.className = 'alert hidden';
+    el.textContent = '';
+  }
+
+  async function doAction(label, fn) {
+    try {
+      clearError();
+      await fn();
+    } catch (err) {
+      showError(label + '：' + err.message);
+    }
   }
 
   async function run(fn) {
@@ -40,6 +57,18 @@
     } catch (err) {
       showError('加载失败：' + err.message);
     }
+  }
+
+  async function apiSend(path, method, body) {
+    const res = await fetch(path, {
+      method,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    let data = null;
+    try { data = await res.json(); } catch (err) { /* ignore */ }
+    if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    return data;
   }
 
   async function api(path, params) {
@@ -120,11 +149,18 @@
         typeSel.appendChild(o);
       }
       const deptSel = $('#filter-dept');
+      const createDeptSel = $('#create-dept');
       for (const d of state.meta.departments || []) {
         const o = document.createElement('option');
         o.value = String(d.deptId);
         o.textContent = `${d.name} (#${d.deptId})`;
         deptSel.appendChild(o);
+        if (createDeptSel) {
+          const o2 = document.createElement('option');
+          o2.value = String(d.deptId);
+          o2.textContent = `${d.name} (#${d.deptId})`;
+          createDeptSel.appendChild(o2);
+        }
       }
     } catch (err) {
       showError('加载筛选项失败：' + err.message);
@@ -271,9 +307,15 @@
     $('#employees-meta').textContent = `共 ${fmtNum(data.total)} 人`;
     const tbody = $('#employees-body');
     if (!data.rows.length) {
-      tbody.innerHTML = emptyRow(7, '没有符合条件的人员');
+      tbody.innerHTML = emptyRow(8, '没有符合条件的人员');
     } else {
-      tbody.innerHTML = data.rows.map((r) => `
+      tbody.innerHTML = data.rows.map((r) => {
+        const delBtn = r.stateCode === 'deleted'
+          ? '<span class="meta">已删除</span>'
+          : `<button type="button" class="btn danger sm" data-delete-id="${esc(r.employeeId)}" ` +
+            `data-employee-name="${esc(r.employeeName || '')}" data-employee-code="${esc(r.employeeCode || '')}" ` +
+            `data-card-no="${esc(r.cardNo || '')}">删除</button>`;
+        return `
         <tr>
           <td class="mono">${esc(r.employeeCode || '—')}</td>
           <td>${esc(r.employeeName || '—')}</td>
@@ -282,7 +324,9 @@
           <td>${stateBadge(r.stateCode, r.state)}</td>
           <td class="mono">${esc(r.regDate || '—')}</td>
           <td class="mono">${esc(r.endDate || '—')}</td>
-        </tr>`).join('');
+          <td>${delBtn}</td>
+        </tr>`;
+      }).join('');
     }
     renderPager('employees-pager', data, (p) => {
       st.page = p;
@@ -394,6 +438,69 @@
     $('#events-reset').addEventListener('click', () => {
       const note = $('#export-note');
       if (note) note.textContent = '';
+    });
+
+    const createPanel = $('#employee-create-panel');
+    const createForm = $('#employee-create-form');
+    $('#employee-create-toggle').addEventListener('click', () => {
+      createPanel.hidden = !createPanel.hidden;
+      if (!createPanel.hidden) {
+        const first = createForm.querySelector('input[name="employeeName"]');
+        if (first) first.focus();
+      }
+    });
+    $('#employee-create-cancel').addEventListener('click', () => {
+      createForm.reset();
+      createPanel.hidden = true;
+    });
+    createForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      doAction('新增失败', async () => {
+        const btn = $('#employee-create-submit');
+        btn.disabled = true;
+        try {
+          const data = await apiSend('/api/employees', 'POST', readForm(createForm));
+          showNotice(`已新增员工 #${data.employeeId}（工号 ${data.employeeCode}，姓名 ${data.employeeName}）` +
+            (data.reusedDeletedRow ? '，复用了软删除空行' : '') + `；${data.log || '已写 TLog'}`);
+          createForm.reset();
+          createPanel.hidden = true;
+          const filterForm = document.getElementById('employees-form');
+          if (filterForm) {
+            filterForm.reset();
+            const qInput = filterForm.querySelector('input[name="q"]');
+            if (qInput) qInput.value = data.employeeName;
+          }
+          state.employees.filters = { q: data.employeeName };
+          state.employees.page = 1;
+          await loadEmployees();
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    $('#employees-body').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-delete-id]');
+      if (!btn) return;
+      const id = btn.dataset.deleteId;
+      const name = btn.dataset.employeeName || '（空）';
+      const code = btn.dataset.employeeCode || '（空）';
+      const card = btn.dataset.cardNo || '（无）';
+      const ok = window.confirm(
+        `确认删除该员工？\n\n姓名：${name}\n工号：${code}\n卡号：${card}\n员工ID：${id}\n\n` +
+        '方式：软删除（Deleted=1、EmpEnable=0，清空工号/姓名/卡号/部门/备注并写入 TLog），不会物理删除，也不会修改门禁设备。'
+      );
+      if (!ok) return;
+      doAction('删除失败', async () => {
+        btn.disabled = true;
+        try {
+          const data = await apiSend('/api/employees/' + encodeURIComponent(id), 'DELETE');
+          showNotice(data.message || `已删除员工 #${id}`);
+          await loadEmployees();
+        } finally {
+          btn.disabled = false;
+        }
+      });
     });
 
     loadMeta().then(() => run(loadOverview));

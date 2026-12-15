@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>门禁数据查询（只读）</title>
+  <title>门禁数据查询与人员管理</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -11,8 +11,8 @@
     <div class="brand">
       <div class="logo" aria-hidden="true">门</div>
       <div>
-        <h1>门禁数据查询</h1>
-        <p class="sub">只读 · 数据库 AXData（SQL Server 2000）</p>
+        <h1>门禁数据查询与人员管理</h1>
+        <p class="sub">只读查询 + 人员新增/删除 · 数据库 AXData（SQL Server 2000）</p>
       </div>
     </div>
     <nav class="tabs" id="tabs" aria-label="功能导航">
@@ -101,6 +101,44 @@
     </section>
 
     <section id="view-employees" class="view">
+      <div class="panel create-panel" id="employee-create-panel" hidden>
+        <div class="panel-head">
+          <h2>新增员工</h2>
+          <span class="meta">写入 TEmployee 与 TLog；工号留空时按现有最大数字工号 +1 自动生成；卡号可选，重复会拒绝</span>
+        </div>
+        <form class="filters" id="employee-create-form">
+          <div class="filter-grid">
+            <label><span>姓名 <span class="req">*</span></span>
+              <input type="text" name="employeeName" maxlength="50" required placeholder="必填">
+            </label>
+            <label>工号
+              <input type="text" name="employeeCode" maxlength="50" placeholder="留空自动生成">
+            </label>
+            <label>卡号
+              <input type="text" name="cardNo" maxlength="50" placeholder="可空，不可重复">
+            </label>
+            <label>部门
+              <select name="deptId" id="create-dept">
+                <option value="0">未分配</option>
+              </select>
+            </label>
+            <label>登记日期
+              <input type="date" name="regDate">
+            </label>
+            <label>有效期至
+              <input type="date" name="endDate">
+            </label>
+            <label>备注
+              <input type="text" name="note" maxlength="50" placeholder="Note1（最多 50 字符）">
+            </label>
+          </div>
+          <div class="filter-actions">
+            <button type="submit" class="btn primary" id="employee-create-submit">保存新增</button>
+            <button type="button" class="btn" id="employee-create-cancel">取消</button>
+            <span class="hint">日期留空时按旧软件默认：登记日期=今天 00:00，有效期至=10 年后减 3 天 23:59:59。</span>
+          </div>
+        </form>
+      </div>
       <form class="panel filters" id="employees-form">
         <div class="filter-grid">
           <label>关键字
@@ -113,7 +151,8 @@
           </label>
           <label>状态
             <select name="status">
-              <option value="">全部状态</option>
+              <option value="">未删除（默认）</option>
+              <option value="all">全部（含已删除）</option>
               <option value="active">正常</option>
               <option value="disabled">停用</option>
               <option value="blacklist">黑名单</option>
@@ -124,6 +163,7 @@
         <div class="filter-actions">
           <button type="submit" class="btn primary">查询</button>
           <button type="button" class="btn" id="employees-reset">重置</button>
+          <button type="button" class="btn" id="employee-create-toggle">新增员工</button>
         </div>
       </form>
       <div class="panel">
@@ -135,7 +175,7 @@
           <table>
             <thead>
               <tr>
-                <th>工号</th><th>姓名</th><th>卡号</th><th>部门</th><th>状态</th><th>登记日期</th><th>有效期至</th>
+                <th>工号</th><th>姓名</th><th>卡号</th><th>部门</th><th>状态</th><th>登记日期</th><th>有效期至</th><th>操作</th>
               </tr>
             </thead>
             <tbody id="employees-body"></tbody>
@@ -223,7 +263,7 @@
   </main>
 
   <footer class="footer">
-    只读查询服务 · 数据来源 AXData · 不修改任何门禁数据或现有门禁软件文件
+    数据来源 AXData · 仅人员新增/删除写库（软删除 + TLog）· 其余只读 · 不修改现有门禁软件文件与设备
   </footer>
 
   <script src="/app.js"></script>

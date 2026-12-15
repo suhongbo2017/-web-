@@ -126,6 +126,37 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 
 **状态推导（本应用）**：`Deleted=1` → 已删除；否则 `EmpEnable=0` → 停用；否则 `isBlackCard=1` → 黑名单；否则 → 正常。
 
+#### 3.2.1 `TEmployee` 写入语义（2026-12-15 只读分析 + 备份后验证）
+
+**列与约束（【确定】）**：
+
+- 共 70 列，主键 `PK_TEmployee(EmployeeID)`；`EmployeeID` 为 `int IDENTITY(1,1)`，当前 `IDENT_CURRENT=890`，现有 890 行 ID 连续 `1..890`（无空洞）。
+- 非空列及默认值：`EmpEnable bit NOT NULL DEFAULT(1)`、`Sex bit NOT NULL DEFAULT(0)`、`Deleted bit NOT NULL`（**无默认值，插入必须显式给 0/1**）、`Leave bit NOT NULL DEFAULT(0)`、`BeKQ bit NOT NULL DEFAULT(1)`、`MapVisible bit NOT NULL DEFAULT(1)`、`ShowCardNo bit NOT NULL DEFAULT(1)`、`isBlackCard bit NULL DEFAULT(0)`、`isVisitor int NULL DEFAULT(0)`、`EmpStrategyID int NULL DEFAULT(0)`。其余列可空（`EmployeeCode`/`EmployeeName`/`CardNo` 等均为 `nvarchar(50)`）。
+- 索引：`PK_TEmployee(EmployeeID)` 聚集索引；`Code`、`Name`、`CardNo`、`JobID`、`DeptID`、`AccessID` 等非唯一索引；**`CardNo` 无数据库唯一约束**（唯一性由应用校验；现有非空卡号无重复，空卡号为 `''` 共 15 行）。
+- 触发器（均启用，`OBJECTPROPERTY(...,'ExecIsTriggerDisabled')=0`）：
+  - `CheckEmpID`（`FOR INSERT,UPDATE`）：若 `EmpID` 为空则 `UPDATE TEmployee SET EmpID = NEWID()`；因此插入时 `EmpID` 可留 `NULL`，由触发器生成 GUID。
+  - `EmployeeDelete`（`FOR DELETE`）：**无条件 `ROLLBACK`** — 禁止物理删除任何 `TEmployee` 行。
+- 现有取值规律（【确定】）：`ACCESSID` 全部为 `1`（All Access）；`pin` 为 `'0'`（621）/`''`（260）/`'123456'`（9）；`Status` 为 `1`（719）或 `NULL`（171）；`JobID` 多为 0；`DeptID` 0 表示未分配；`RegDate` 为日期 00:00:00，`EndDate` 为日期 23:59:59（新登记默认 `RegDate+10年-3天`）；`TimeStamp` 为最后修改时间。
+
+**编号生成（【确定】+【推断】）**：
+
+- `EmployeeID`：自增主键，插入后通过 `SCOPE_IDENTITY()` 取得新 ID（当前下一个为 891）。
+- `EmployeeCode`：旧软件按数字工号递增（最新记录 11255→11256→…→11272，非严格连续，存在 `10155-1`、`11229-3` 等手工格式；现有 3 个重复工号 `10495`/`10574`/`10575`）。本应用：工号留空时取 `MAX(CAST(EmployeeCode AS int)) WHERE EmployeeCode NOT LIKE '%[^0-9]%'` + 1；手工填写时拒绝与现有非空工号重复（409）。
+
+**状态列含义（【确定】）**：
+
+- `Deleted=1` → 已删除（软删除标记）；`EmpEnable=0` 且 `Deleted=0` → 停用（旧软件称“注销”，`TLog` 中记 `取消注销: True -> False`，样本 `EmployeeID=469 周红`，`TimeStamp` 与注销日志时间一致）；`isBlackCard=1` → 黑名单；其余正常。
+- 概览统计口径：人员总数 = `Deleted=0` 的行数；正常/停用按 `EmpEnable`；已删除 = `Deleted=1`。默认人员列表只显示 `Deleted=0`，`status=deleted`/`status=all` 可查看软删除行。
+
+**删除语义（【确定】）**：
+
+- 旧软件**不物理删除**：`EmployeeDelete` 触发器 `ROLLBACK` 直接阻止 `DELETE`；`TEmpDeleted` 表结构为 `TEmployee` 去掉 20 个扩展列并新增自增 `DeleteID`，但全表 0 行，而 `TLog` 中 `Event='删除'` 672 条、`Event='Employee'` 删除 186 条，说明 `TEmpDeleted` 未被使用。
+- 旧软件删除时写 `TLog` 两条：`Event='Employee'`（`删除\r\n工号: ...\r\n姓名: ...\r\n卡号: ...\r\nDeleted: False\r\n取消注销: False\r\n...`，197 字符）和 `Event='删除'`（`工号:X \r\n姓名:Y \r\n卡号:Z \r\n注销:是`）。
+- `TLog`（`LogID` 自增，`msg nvarchar(200)`）显示：删除后控制器下载记录为 `489工号: \r\n姓名: \r\n卡号:0 \r\n注销:是 \r\n删除:是`，即该行仍在 `TEmployee` 中且被置 `Deleted=1`/`EmpEnable=0`、清空工号/姓名/卡号；随后新员工新增时复用该空行并沿用原 `EmployeeID`（样本：`EmployeeID=489` 原为 10571 刘志琼，2026-11-14 删除，2026-12-15 新增 11272 黄岁成仍为 489）。本应用删除接口按此语义软删除（并额外清空 `pin`/`Birthday`/`JobID`/`DeptID`/`LeaveDate`/`Note1`），新增时优先复用 `Deleted=1 AND EmployeeCode='' AND EmployeeName=''` 的空行。
+- 本应用写 `TLog` 操作人固定 `UserCode='admin'`、`Computer=''`、`Result=1`，`msg` 截断至 200 字符，格式与旧软件一致；不写入 `TEmpDeleted`。
+
+**新增字段填充（本应用）**：`EmployeeCode`、`EmployeeName`、`CardNo`（空为 `''`）、`pin=''`、`EmpEnable=1`、`Sex=0`、`Birthday=RegDate`、`JobID=0`、`DeptID`（默认 0）、`RegDate`（默认当天 00:00）、`EndDate`（默认 `RegDate+10年-3天 23:59:59`）、`ACCESSID=1`、`Deleted=0`、`[Leave]=0`、`BeKQ=1`、`MapVisible=1`、`ShowCardNo=1`、`Note1`、`Status=NULL`、`isBlackCard=0`、`EmpID=NULL`（触发器生成 GUID）、`isVisitor=0`、`EmpStrategyID=0`、`TimeStamp=GETDATE()`。
+
 ### 3.3 `TEventType`（事件类型字典，16 列）
 
 字段：`EventID`(smallint PK)、`Event`(nvarchar(100)，中文名)、`Level`、`Visible`、`affirm`、`Alarm`、`InOut`、`Event0`–`Event5`（简/繁/英多语言名）、`Background`、`FrontColor`、`Voice`。
@@ -209,6 +240,11 @@ TEmployee.CardNo   ──▶ 无独立卡表，卡片即人员卡号
 {"EmployeeID":1,"EmployeeCode":"10010","EmployeeName":"李永红","CardNo":"3940431393","DeptID":1,"EmpEnable":true,"Deleted":false,"RegDate":"2023-01-06","EndDate":"2033-01-03"}
 {"EmployeeID":2,"EmployeeCode":"11255","EmployeeName":"陈英全","CardNo":"138477","DeptID":0,"EmpEnable":true,"Deleted":false,"RegDate":"2026-08-27","EndDate":"2036-08-24"}
 ```
+
+## 5.1 备份与写操作记录
+
+- 写库前备份：`D:\PI\backup\axdata-before-emp-write-20261215.bak`（`BACKUP DATABASE AXData ... WITH INIT`，268,386,816 字节 ≈ 256 MiB，`RESTORE VERIFYONLY` 通过）。
+- 写操作仅限 `POST /api/employees`（新增，事务内 `INSERT`/复用空行 `UPDATE` + `TLog`）与 `DELETE /api/employees/:id`（软删除 `UPDATE` + 2 条 `TLog`）；全部 SQL 固定且参数化，其余查询仍走 `query()` 的只读白名单。
 
 ## 6. 数据特点与限制
 

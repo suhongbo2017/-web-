@@ -3,6 +3,7 @@
 const path = require('path');
 const express = require('express');
 const { sql, query, closePool, config, dbInfo } = require('./lib/db');
+const { createEmployee, deleteEmployeeById } = require('./lib/employee-write');
 
 const app = express();
 app.disable('x-powered-by');
@@ -15,6 +16,7 @@ app.use((req, res, next) => {
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 app.use(express.static(PUBLIC_DIR, { maxAge: 0, etag: true }));
+app.use(express.json({ limit: '16kb' }));
 
 const DEFAULT_PAGE_SIZE = Number(config.query && config.query.defaultPageSize) || 50;
 const MAX_PAGE_SIZE = Number(config.query && config.query.maxPageSize) || 200;
@@ -124,14 +126,16 @@ function parseDateBound(value, name, isEnd) {
 
 function getStatusFilter(req) {
   const status = strParam(req, 'status', 20);
-  if (!status) return { where: [], params: [] };
+  // 默认只看未删除人员；软删除行通过 status=deleted 或 status=all 查看。
+  if (!status) return { where: ['e.Deleted = 0'], params: [] };
+  if (status === 'all') return { where: [], params: [] };
   const map = {
     active: 'e.Deleted = 0 AND e.EmpEnable = 1 AND ISNULL(e.isBlackCard, 0) = 0',
     disabled: 'e.Deleted = 0 AND e.EmpEnable = 0',
     deleted: 'e.Deleted = 1',
     blacklist: 'ISNULL(e.isBlackCard, 0) = 1'
   };
-  if (!map[status]) throw HttpError(400, 'status 参数无效（active/disabled/deleted/blacklist）');
+  if (!map[status]) throw HttpError(400, 'status 参数无效（active/disabled/deleted/blacklist/all）');
   return { where: [map[status]], params: [] };
 }
 
@@ -275,8 +279,11 @@ async function fetchControls() {
 
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    return res.status(405).json({ error: '只读服务仅支持 GET 请求' });
+  const isEmployeeWrite =
+    (req.method === 'POST' && req.path === '/employees') ||
+    (req.method === 'DELETE' && /^\/employees\/\d+$/.test(req.path));
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !isEmployeeWrite) {
+    return res.status(405).json({ error: '只读保护：仅支持 GET（仅开放 POST /api/employees 与 DELETE /api/employees/:id）' });
   }
   next();
 });
@@ -286,7 +293,9 @@ app.get('/api/health', asyncHandler(async (req, res) => {
   res.json({
     ok: true,
     db: { ...dbInfo, name: rows[0] && rows[0].dbName },
-    readonly: true,
+    readonly: false,
+    readOnlyQuery: true,
+    writeEndpoints: ['POST /api/employees', 'DELETE /api/employees/:id'],
     serverTime: fmtLocalDateTime(new Date())
   });
 }));
@@ -300,7 +309,7 @@ app.get('/api/overview', asyncHandler(async (req, res) => {
   const todayDate = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 
   const [empRows, cardRows, todayRows, latestRows, controlRows, doorRows] = await Promise.all([
-    query(`SELECT COUNT(*) AS total,
+    query(`SELECT ISNULL(SUM(CASE WHEN Deleted = 0 THEN 1 ELSE 0 END), 0) AS total,
                   ISNULL(SUM(CASE WHEN Deleted = 0 AND EmpEnable = 1 THEN 1 ELSE 0 END), 0) AS active,
                   ISNULL(SUM(CASE WHEN Deleted = 0 AND EmpEnable = 0 THEN 1 ELSE 0 END), 0) AS disabled,
                   ISNULL(SUM(CASE WHEN Deleted = 1 THEN 1 ELSE 0 END), 0) AS deleted
@@ -604,6 +613,23 @@ app.get('/api/doors', asyncHandler(async (req, res) => {
   res.json({ doors, controls });
 }));
 
+app.post('/api/employees', asyncHandler(async (req, res) => {
+  const result = await createEmployee(req.body);
+  res.status(201).json({ ok: true, ...result });
+}));
+
+app.delete('/api/employees/:id', asyncHandler(async (req, res) => {
+  if (!/^\d+$/.test(req.params.id)) {
+    throw HttpError(400, '员工ID 必须是正整数');
+  }
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw HttpError(400, '员工ID 必须是正整数');
+  }
+  const result = await deleteEmployeeById(id);
+  res.json({ ok: true, ...result });
+}));
+
 app.use('/api', (req, res) => {
   res.status(404).json({ error: '接口不存在' });
 });
@@ -615,7 +641,7 @@ app.use((err, req, res, next) => {
     console.error(`[access-control] 请求失败 ${req.method} ${req.originalUrl}: ${err.message}`);
   }
   res.status(status).json({
-    error: status >= 500 ? '查询失败，请检查服务日志或数据库连接' : err.message
+    error: status >= 500 && !err.expose ? '查询失败，请检查服务日志或数据库连接' : err.message
   });
 });
 
