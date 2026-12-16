@@ -25,6 +25,7 @@ if (!fs.existsSync(realConfigPath)) {
 
   // 所有测试均使用 18005/18004，不触碰真实 8004/8005/8002，不修改真实 config.json / Config.ini。
   process.env.ACCESS_CONFIG = tmpConfigPath;
+  process.env.ACCESS_ERROR_LOG_DIR = path.join(tmpDir, 'logs');
   process.env.ACCESS_CONTROL_HOST = '127.0.0.1';
   process.env.ACCESS_CONTROL_BIND_HOST = '127.0.0.1';
   process.env.ACCESS_CONTROL_CONFIG_INI = missingIni;

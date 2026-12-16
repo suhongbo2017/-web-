@@ -27,6 +27,7 @@
       <button type="button" data-view="schedule">时段 / 节假日</button>
       <button type="button" data-view="dict">部门 / 职位</button>
       <button type="button" data-view="doors">门 / 设备</button>
+      <button type="button" data-view="errors">错误日志</button>
     </nav>
   </header>
 
@@ -589,6 +590,67 @@
           </table>
         </div>
         <p class="note">“在线”来自数据库 TControl.Online 字段，更新时间见“最后更新”；本服务不直接连接任何门禁设备，数据下发均经旧门禁软件官方 UDP 接口。</p>
+      </div>
+    </section>
+
+    <section id="view-errors" class="view">
+      <form class="panel filters" id="error-logs-form">
+        <div class="filter-grid">
+          <label>级别
+            <select name="level">
+              <option value="">全部级别</option>
+              <option value="error">error</option>
+              <option value="warn">warn</option>
+            </select>
+          </label>
+          <label>来源
+            <select name="source">
+              <option value="">全部来源</option>
+              <option value="server">server</option>
+              <option value="http">http</option>
+              <option value="db">db</option>
+              <option value="control-download">control-download</option>
+              <option value="client">client</option>
+              <option value="uncaught">uncaught</option>
+            </select>
+          </label>
+          <label>关键字
+            <input type="text" name="q" maxlength="100" placeholder="消息 / 堆栈 / 上下文">
+          </label>
+          <label>开始日期
+            <input type="date" name="from">
+          </label>
+          <label>结束日期
+            <input type="date" name="to">
+          </label>
+        </div>
+        <div class="filter-actions">
+          <button type="submit" class="btn primary">查询</button>
+          <button type="button" class="btn" id="error-logs-reset">重置</button>
+          <button type="button" class="btn" id="error-logs-refresh">刷新</button>
+          <button type="button" class="btn" id="error-logs-export">导出 CSV</button>
+          <button type="button" class="btn danger" id="error-logs-clear">清空日志</button>
+          <button type="button" class="btn" id="error-logs-test-client">测试前端上报</button>
+          <span class="hint" id="error-logs-export-note"></span>
+          <span class="hint">内存保留最近 500 条；文件按天写入 logs/error-YYYY-MM-DD.log（保留 10 天、单文件上限 5MB）。点击行展开堆栈/上下文；清空不可恢复。</span>
+        </div>
+      </form>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>错误日志</h2>
+          <span class="meta" id="error-logs-meta"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="error-logs-table">
+            <thead>
+              <tr>
+                <th>时间</th><th>级别</th><th>来源</th><th>消息</th>
+              </tr>
+            </thead>
+            <tbody id="error-logs-body"></tbody>
+          </table>
+        </div>
+        <div class="pager" id="error-logs-pager"></div>
       </div>
     </section>
   </main>

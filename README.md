@@ -3,7 +3,8 @@
 一个对接现有门禁软件数据库（SQL Server 2000，库 `AXData`）的 Web 数据查询与维护应用。用于查询人员、卡片、门/控制器、进出记录、报警、权限组、开放时段/节假日与报表统计并导出 CSV，并支持**人员新增/编辑/软删除、停用/启用、黑名单、卡片绑定/换卡/解绑，以及部门/职位维护**（写 `TEmployee`、`TDeptA`、`TJob`、`TLog`）；另提供经旧软件官方 UDP 接口的**门禁数据下发**（仅 `DownloadCards`/`DownloadCard`/`Update` 三种数据命令）。
 
 - 不修改现有门禁软件（`D:\Program Files\access\`）的任何文件、配置或服务，不直接连接/修改门禁控制器；**数据下发仅通过旧软件官方 UDP 接口**（仅 `DownloadCards` / `DownloadCard` / `Update` 三种数据命令，不提供开门/关门/锁门/报警等控制），需操作者先在旧软件 `Config.ini` 的 `[RUNCONFIG]` 启用 `ServerPort` 并重启 `AccessMain`；本服务只读查询 `ServerPort`。
-- 写接口全部白名单化（人员/卡片/部门/职位维护 + 门禁数据下发），人员/部门/职位写操作全部参数化且写在单个事务中并写 `TLog`；其余查询层仍只允许单条 SELECT，非白名单方法返回 `405`。
+- 写接口全部白名单化（人员/卡片/部门/职位维护 + 门禁数据下发 + 错误日志清空/前端错误上报），人员/部门/职位写操作全部参数化且写在单个事务中并写 `TLog`；其余查询层仍只允许单条 SELECT，非白名单方法返回 `405`。
+- 新增**错误日志（诊断）**：捕获请求 500、数据库、门禁下发、未捕获异常与前端错误，脱敏后写入内存环形缓冲（最近 500 条，供页面筛选）与 `logs/error-YYYY-MM-DD.log`（JSONL，保留 10 天，单文件 5MB 上限）；页面“错误日志”可筛选、展开堆栈/上下文、导出 CSV、清空。
 - 删除人员采用与旧软件一致的**软删除**（`Deleted=1`、`EmpEnable=0`、`isBlackCard=0`，清空工号/姓名/卡号等并写 `TLog`）；`TEmployee` 上有 `EmployeeDelete` DELETE 触发器会 `ROLLBACK`，不存在物理删除。
 - 部门/职位字典表（`TDeptA`/`TJob`）经查证**没有软删除列**：仅允许在未被员工/用户引用时物理删除（引用中返回 `409`），并写 `TLog`。
 - 无 CDN 依赖，前端静态资源全部本地提供，可离线使用。
@@ -24,6 +25,7 @@
 | 时段 / 节假日 | 只读展示 `TDoorTime`（可勾选显示 `Deleted=1` 的 30 条历史时段）与 `THoliday`（当前 0 行） |
 | 部门 / 职位 | 维护 `TDeptA`/`TJob`：新增、改名/编码/备注、删除（被引用返回 409；未引用物理删除并写 `TLog`） |
 | 门 / 设备 | 门列表（名称、所属控制器、IP:端口、启用、在线、反潜、最后更新）与控制器列表（序列号、类型、IP:端口、启用、在线、最后更新时间）；**门禁数据下发**（仅 `DownloadCards` / `DownloadCard` / `Update`，二次确认、等待/结果/错误提示；未启用时显示启用步骤）。支持**按人/卡搜索多选 + 多控制器批量下发**：搜索姓名/工号/卡号勾选多张卡片（仅“正常”状态可选，停用/黑名单标注不可选），复选框选择控制器（支持全选），二次确认后逐条展示每张卡 × 每台控制器的成功/失败与旧软件 Note/错误 |
+| 错误日志 | 诊断日志列表（时间/级别/来源/消息，最新在前）；按级别、来源、关键字、日期起止筛选与分页；点击行展开堆栈与 context（只读、保留换行）；导出 CSV、清空（二次确认、不可恢复）；提供“测试前端上报”按钮验证 `window.onerror`/`unhandledrejection`/API 失败上报链路 |
 
 ## 技术栈
 
@@ -44,9 +46,12 @@
 ├── lib/dict-write.js     # 部门 TDeptA / 职位 TJob 白名单参数化 SQL
 ├── lib/control-udp.js    # 旧软件 UDP 控制接口客户端（Config.ini 只读、端口检测、超时/重试/并发锁）
 ├── lib/control-download.js # 门禁数据下发（TControl/TUser/TEmployee 只读查询与三种数据命令）
+├── lib/error-log.js      # 错误日志（脱敏、内存环形缓冲、JSONL 按天文件、轮转/清空、进程异常钩子）
 ├── test/control-download.test.js # 模拟 UDP 18005/18004 的下发接口测试（不触碰真实端口与数据）
 ├── test/employee-defaults.test.js # 新增员工默认值单元测试（+5 年、2/29、表单必填属性）
 ├── test/employee-create.test.js   # 新增员工真实写库集成测试（自建测试记录，验证后软删清理）
+├── test/error-log.test.js        # 错误日志脱敏/环形缓冲/查询分页/CSV/清空/client-errors 限流/500 捕获测试
+├── logs/                 # 运行时错误日志目录（error-YYYY-MM-DD.log，*.log 已 gitignore）
 ├── public/
 │   ├── index.html        # 中文界面
 │   ├── styles.css        # 深色主题样式
@@ -98,12 +103,18 @@ node server.js                        # 或 npm start
 | `control.retryDelayMs` | 重试间隔（毫秒） | 默认 `200` |
 | `control.configIniPath` | 旧软件 `Config.ini` 路径（只读，仅解析 `[RUNCONFIG] ServerPort`） | 默认 `D:\Program Files\access\智能门禁管理系统\Config.ini` |
 | `control.userId` / `control.userCode` | 可选：指定下发使用的 `TUser` 账号；不设置时取 `TUser` 第一行 | 当前库为 `1` / `admin` |
+| `errorLog.memorySize` | 可选：内存环形缓冲条数（10–5000） | 默认 `500` |
+| `errorLog.retentionDays` | 可选：受管日志文件保留天数（1–365） | 默认 `10` |
+| `errorLog.maxFileBytes` | 可选：单文件字节上限，超限后跳过写文件并告警一次 | 默认 `5242880`（5MB） |
+| `errorLog.clientRatePerMinute` | 可选：`POST /api/client-errors` 每 IP 每分钟上限（1–600） | 默认 `30` |
+| `errorLog.log4xx` | 可选：是否记录 HTTP 4xx（保守默认关闭，避免业务校验刷屏）；也可用环境变量 `ACCESS_ERROR_LOG_4XX=1` 开启 | 默认 `false` |
+| `errorLog.log4xxPerMinute` | 可选：开启 `log4xx` 后每分钟最多记录的 4xx 条数（1–600） | 默认 `30` |
 
 也可用环境变量 `ACCESS_CONFIG` 指定其它配置文件路径。数据下发还支持测试/运维覆盖：`ACCESS_CONTROL_PORT`、`ACCESS_CONTROL_HOST`、`ACCESS_CONTROL_BIND_HOST`、`ACCESS_CONTROL_TIMEOUT_MS`、`ACCESS_CONTROL_RETRIES`、`ACCESS_CONTROL_RETRY_DELAY_MS`、`ACCESS_CONTROL_CONFIG_INI`（优先级：环境变量 > `config.json` 的 `control.port` > `Config.ini [RUNCONFIG] ServerPort` > 默认 `8005`）。`TUser` 仅查询 `UserID`/`UserCode`/`UserName`，不查询、不返回、不记录密码字段。
 
 ## API
 
-除下表白名单写接口（人员/卡片/部门/职位维护、门禁数据下发）外，其余非 GET/HEAD 方法返回 `405`；响应均带 `Cache-Control: no-store`。新接口字段与错误码明细见 [`docs/HTTP_API.md`](docs/HTTP_API.md)。
+除下表白名单写接口（人员/卡片/部门/职位维护、门禁数据下发、错误日志清空/前端错误上报）外，其余非 GET/HEAD 方法返回 `405`；响应均带 `Cache-Control: no-store`。新接口字段与错误码明细见 [`docs/HTTP_API.md`](docs/HTTP_API.md)。
 
 | 接口 | 方法 | 说明 |
 | --- | --- | --- |
@@ -137,6 +148,10 @@ node server.js                        # 或 npm start
 | `POST /api/download/card` | POST | `DownloadCard`：下发指定卡，请求体仅 `{controlId, cardNo}`（`controlId=0` 表示全部控制器，`cardNo` 数字串） |
 | `POST /api/download/cards` | POST | 批量 `DownloadCard`：请求体仅 `{cards, controlIds}`（卡号 1–50 张、控制器 1–10 台，去重；逐张卡 × 每台控制器串行下发并返回逐条结果，详见 `docs/HTTP_API.md`） |
 | `POST /api/download/update` | POST | `Update`：更新指定控制器参数，请求体仅 `{controlId}`（正整数） |
+| `GET /api/error-logs` | GET | 错误日志查询（`level`/`source`/`q`/`from`/`to`/`page`/`pageSize`，最新在前；`format=csv` 可导出 CSV） |
+| `GET /api/error-logs/export.csv` | GET | 按当前筛选导出错误日志 CSV（UTF-8 BOM，防公式注入前缀 `'`） |
+| `DELETE /api/error-logs` / `POST /api/error-logs/clear` | 写 | 清空内存日志并删除 `logs/` 下全部受管 `error-*.log`，写一条清空操作记录到当日文件（不可恢复） |
+| `POST /api/client-errors` | POST | 前端错误上报（仅 JSON；字段 `message`/`stack`/`url`/`line`/`col`/`source=client`，长度受限，每 IP 每分钟 30 条） |
 
 ### 新增员工 `POST /api/employees`
 
@@ -190,6 +205,42 @@ curl 'http://127.0.0.1:8099/api/employees/next-code'
 curl 'http://127.0.0.1:8099/api/overview'
 curl 'http://127.0.0.1:8099/api/events?from=2026-12-15&to=2026-12-15&pageSize=20'
 curl -OJ 'http://127.0.0.1:8099/api/events.csv?door=9&eventType=11'
+```
+
+## 错误日志（诊断）
+
+- 日志条目字段：`id`（进程内递增）、`time`（ISO UTC，页面按本地时间展示）、`level`（`error`/`warn`）、`source`（`server`/`http`/`db`/`control-download`/`client`/`uncaught`）、`message`（脱敏后最多 2048 字节）、`stack`（脱敏后最多 4096 字节）、`context`（安全 JSON 对象，最多约 8KB，超限标记 `truncated` + `preview`）、`requestId`（可选，取 `X-Request-Id`）。
+- 存储：
+  - 内存环形缓冲最近 **500 条**（`errorLog.memorySize` 可调），供 `/api/error-logs` 快速查询；服务重启时会从受管文件回载最近 500 条。
+  - 按本地日期追加 JSONL 到 `logs/error-YYYY-MM-DD.log`（默认目录 `D:/PI/access-control/logs`，可用 `ACCESS_ERROR_LOG_DIR` 覆盖；目录不存在自动创建）。`*.log` 已在 `.gitignore`，日志不会提交。
+  - 保留最近 **10 天**（`errorLog.retentionDays`）；单文件上限 **5MB**（`errorLog.maxFileBytes`），写前检查大小，超限跳过写文件、控制台告警一次并在内存追加一条 `warn`（`operation=file-size-limit`），不影响请求。
+  - 文件写入/创建目录/序列化失败全部捕获，不拖垮请求；进程级 `uncaughtException`/`unhandledRejection` 先同步落盘，再按 Node 默认行为重新抛出并非零退出（不吞异常）。
+- 脱敏：
+  - 递归对象键名与字符串：`password`/`pass`/`pwd`/`passwd`/`AESPassword`/`UserPassWord`/`passwordHash`/`pin`/`Authorization`/`Cookie`/`token`/`secret`/`connectionstring` 等键值替换为 `[REDACTED]`；字符串中 `password=…`、连接串 `Password=…`、`Authorization: Bearer …`、`Cookie: …`、`https://user:pass@…` 同样脱敏。
+  - `config.json` 的 `database.password` 通过 `errorLog.addSecret()` 登记，任何消息/堆栈/上下文中出现该字面值都会替换。
+  - **不记录请求体**（避免密码进入日志）；`TEmployee.pin`/`Password` 从不读取/记录；批量下发只记录 `cardCount`/`controllerCount`/`successCount`/`failureCount`，不记录整批卡号列表；单张下发失败可按需记录单个 `cardNo`（卡号不算密码）。
+- 捕获点与策略：
+  - Express 全局错误中间件：记录 `status>=500` 的 `err.message/stack`、`method`、`url`、`status`、`elapsedMs`、`query`（脱敏，不记录 body）。**默认不记录 4xx**（业务校验/参数错误属于预期，避免刷屏）；如需调高诊断级别，可保守开启 `config.json` 的 `errorLog.log4xx=true`（或 `ACCESS_ERROR_LOG_4XX=1`），并按 `log4xxPerMinute`（默认 30 条/分钟）限流；不建议长期开启。
+  - `lib/db.js`：`query()` 失败与事务失败记录 `source=db`、`level=error`（事务内 4xx 业务校验错误不记录）；仅记录 SQL 前 200 字符预览，不记录参数值。
+  - `lib/control-udp.js` / `lib/control-download.js`：下发失败、超时、应答失败、未启用（503）等记录 `source=control-download`；502/500 为 `error`，校验/404/503 为 `warn`；批量下发单条失败被抑制逐条刷屏，整批完成后仅写一条汇总（数量）。
+  - `process.on('uncaughtException'/'unhandledRejection')`：记录 `source=uncaught` 后恢复 Node 默认终止行为。
+  - 前端：`window.onerror`、`unhandledrejection`、API 网络错误/5xx 通过 `sendBeacon`（降级为原始 `fetch`，失败不重试、不递归）上报 `POST /api/client-errors`；4xx 不上报。
+- 接口：
+  - `GET /api/error-logs`：参数 `level`（`error`/`warn`）、`source`、`q`（内存关键字，大小写不敏感，非 SQL 拼接）、`from`/`to`（`YYYY-MM-DD` 按本地日起止，或 ISO 时间）、`page`（默认 1）、`pageSize`（默认 50，上限 200）、`format=json|csv`。返回 `{ total, page, pageSize, totalPages, rows }`，按时间倒序（最新在前）。
+  - `GET /api/error-logs/export.csv`（或 `GET /api/error-logs?format=csv`）：按相同筛选导出全部当前内存匹配条目，UTF-8 BOM；以 `= + - @` 等开头的单元格会加 `'` 前缀防 CSV 公式注入，引号/换行按 CSV 转义。
+  - `DELETE /api/error-logs` 或 `POST /api/error-logs/clear`：清空内存 + 删除 `logs/` 下全部受管 `error-YYYY-MM-DD.log`；随后向当日文件写一条 `operation=clear` 操作记录（不进入内存，所以清空后查询为空）；页面清空按钮带不可恢复二次确认；非放行方法返回 `405`。
+  - `POST /api/client-errors`：仅接受 `application/json`（否则 `415`）；字段白名单 `message`（必填 ≤2048 字节）、`stack`（≤4096 字节）、`url`（≤1024 字节）、`line`/`col`（非负整数）、`source`（仅 `client`）；超限/非法字段返回 `400`；每 IP 每分钟默认 30 条（`errorLog.clientRatePerMinute`），超出返回 `429`；成功返回 `204`。
+  - 不提供任意路径读取日志文件；接口只读本应用 `logs/` 目录由模块管理的 `error-*.log`，清空也只删除正则 `^error-\d{4}-\d{2}-\d{2}\.log$` 匹配的受管文件。
+- 页面：导航“错误日志”；筛选/分页/展开详情/导出 CSV/清空；“测试前端上报”按钮可验证链路（不会触发页面崩溃）。
+- 快速验证（服务重启后）：
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8099/api/client-errors' \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"验证错误 password=secret","stack":"Error: demo","url":"http://127.0.0.1:8099/","line":1,"col":1,"source":"client"}'
+curl -s 'http://127.0.0.1:8099/api/error-logs?source=client'
+curl -s -D - 'http://127.0.0.1:8099/api/error-logs/export.csv' -o error-logs.csv
+curl -s -X DELETE 'http://127.0.0.1:8099/api/error-logs'
 ```
 
 ## 数据下发（需启用老软件 UDP 接口）
@@ -247,7 +298,7 @@ curl -OJ 'http://127.0.0.1:8099/api/events.csv?door=9&eventType=11'
 npm test
 ```
 
-测试在临时配置中绑定本机 `18005/18004` 模拟旧软件，验证三种命令 JSON 字段、`Result=-1` 成功、失败/超时/重试、503 未启用、400/404/405 校验、并发锁与状态接口；并覆盖批量接口（多卡 × 多控制器调用次数与 `DownloadCard` 字段、去重、成功/失败混合、单条超时后续继续、并发锁、不存在/重复/超限/非法 `controlIds`、未知控制器、405 非放行）；不触碰真实 `8004/8005/8002`，不修改真实员工、`config.json` 或 `Config.ini`（需要本地 `config.json` 提供只读数据库连接）。
+测试在临时配置中绑定本机 `18005/18004` 模拟旧软件，验证三种命令 JSON 字段、`Result=-1` 成功、失败/超时/重试、503 未启用、400/404/405 校验、并发锁与状态接口；并覆盖批量接口（多卡 × 多控制器调用次数与 `DownloadCard` 字段、去重、成功/失败混合、单条超时后续继续、并发锁、不存在/重复/超限/非法 `controlIds`、未知控制器、405 非放行）；不触碰真实 `8004/8005/8002`，不修改真实员工、`config.json` 或 `Config.ini`（需要本地 `config.json` 提供只读数据库连接）。`test/error-log.test.js` 使用临时日志目录覆盖脱敏、环形缓冲、截断、保留/单文件上限、查询筛选分页、CSV 注入转义、清空、client-errors 字段/限流、500 中间件捕获及进程异常 exit 1，不写入真实 `logs/`。
 
 ## 只读保护与写库边界
 

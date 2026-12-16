@@ -21,6 +21,7 @@ if (!fs.existsSync(realConfigPath)) {
   const tmpConfigPath = path.join(tmpDir, 'config.json');
   fs.writeFileSync(tmpConfigPath, JSON.stringify(testConfig, null, 2));
   process.env.ACCESS_CONFIG = tmpConfigPath;
+  process.env.ACCESS_ERROR_LOG_DIR = path.join(tmpDir, 'logs');
 
   const app = require('../server');
   const { sql, query, closePool } = require('../lib/db');

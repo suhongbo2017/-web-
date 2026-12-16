@@ -3,6 +3,7 @@
 const path = require('path');
 const express = require('express');
 const { sql, query, closePool, config, dbInfo } = require('./lib/db');
+const errorLog = require('./lib/error-log');
 const {
   DEFAULT_DEPT_NAME,
   getNextEmployeeCode,
@@ -31,9 +32,37 @@ const {
   updateController
 } = require('./lib/control-download');
 
+const ERROR_LOG_CONFIG = config.errorLog && typeof config.errorLog === 'object' ? config.errorLog : {};
+if (Object.keys(ERROR_LOG_CONFIG).length) errorLog.configure(ERROR_LOG_CONFIG);
+
+function parseBoolSetting(raw, fallback) {
+  if (typeof raw === 'boolean') return raw;
+  if (raw === 1 || raw === 0) return raw === 1;
+  if (typeof raw === 'string') {
+    const v = raw.trim().toLowerCase();
+    if (v === '1' || v === 'true') return true;
+    if (v === '0' || v === 'false') return false;
+  }
+  return fallback;
+}
+
+function clampSetting(raw, min, max, fallback) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+// 保守策略：HTTP 4xx 默认不记录（避免业务校验刷屏）；仅显式开启 config.errorLog.log4xx 时按分钟限流记录。
+const LOG_HTTP_4XX = process.env.ACCESS_ERROR_LOG_4XX !== undefined && process.env.ACCESS_ERROR_LOG_4XX !== ''
+  ? parseBoolSetting(process.env.ACCESS_ERROR_LOG_4XX, false)
+  : parseBoolSetting(ERROR_LOG_CONFIG.log4xx, false);
+const LOG_HTTP_4XX_PER_MINUTE = clampSetting(ERROR_LOG_CONFIG.log4xxPerMinute, 1, 600, 30);
+const CLIENT_ERROR_RATE_PER_MINUTE = clampSetting(ERROR_LOG_CONFIG.clientRatePerMinute, 1, 600, 30);
+
 const app = express();
 app.disable('x-powered-by');
 app.use((req, res, next) => {
+  req._startedAt = Date.now();
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -485,6 +514,9 @@ async function fetchControls() {
 // ---------------- API ----------------
 
 const WRITE_ROUTES = [
+  { method: 'POST', pattern: /^\/client-errors$/ },
+  { method: 'DELETE', pattern: /^\/error-logs$/ },
+  { method: 'POST', pattern: /^\/error-logs\/clear$/ },
   { method: 'POST', pattern: /^\/employees$/ },
   { method: 'PUT', pattern: /^\/employees\/\d+$/ },
   { method: 'DELETE', pattern: /^\/employees\/\d+$/ },
@@ -504,6 +536,9 @@ const WRITE_ROUTES = [
   { method: 'POST', pattern: /^\/download\/update$/ }
 ];
 const WRITE_ENDPOINT_DOCS = [
+  'POST /api/client-errors',
+  'DELETE /api/error-logs',
+  'POST /api/error-logs/clear',
   'POST /api/employees',
   'PUT /api/employees/:id',
   'DELETE /api/employees/:id',
@@ -528,7 +563,7 @@ app.use('/api', (req, res, next) => {
   const allowed = WRITE_ROUTES.some((r) => r.method === req.method && r.pattern.test(req.path));
   if (req.method !== 'GET' && req.method !== 'HEAD' && !allowed) {
     return res.status(405).json({
-      error: '只读保护：仅支持 GET/HEAD，写操作仅限白名单接口（人员/卡片/部门/职位维护、门禁数据下发）'
+      error: '只读保护：仅支持 GET/HEAD，写操作仅限白名单接口（人员/卡片/部门/职位维护、门禁数据下发、错误日志清空/前端错误上报）'
     });
   }
   next();
@@ -545,6 +580,239 @@ app.get('/api/health', asyncHandler(async (req, res) => {
     serverTime: fmtLocalDateTime(new Date())
   });
 }));
+
+// ---------------- 错误日志 / 前端错误上报 ----------------
+
+function parseLogDateBound(value, name, isEnd) {
+  const s = String(value).trim();
+  const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (dm) {
+    const y = Number(dm[1]);
+    const mo = Number(dm[2]);
+    const d = Number(dm[3]);
+    const dt = new Date(y, mo - 1, d, isEnd ? 23 : 0, isEnd ? 59 : 0, isEnd ? 59 : 0, isEnd ? 999 : 0);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) {
+      throw HttpError(400, `${name} 日期无效`);
+    }
+    return dt.getTime();
+  }
+  const lm = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(s);
+  if (lm) {
+    const y = Number(lm[1]);
+    const mo = Number(lm[2]);
+    const d = Number(lm[3]);
+    const h = Number(lm[4]);
+    const mi = Number(lm[5]);
+    const se = lm[6] === undefined ? 0 : Number(lm[6]);
+    const ms = lm[7] === undefined ? 0 : Number(lm[7].padEnd(3, '0'));
+    const dt = new Date(y, mo - 1, d, h, mi, se, ms);
+    if (
+      dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d ||
+      dt.getHours() !== h || dt.getMinutes() !== mi || dt.getSeconds() !== se || dt.getMilliseconds() !== ms
+    ) {
+      throw HttpError(400, `${name} 时间值无效`);
+    }
+    return dt.getTime();
+  }
+  const ms = Date.parse(s);
+  if (Number.isNaN(ms)) {
+    throw HttpError(400, `${name} 时间格式无效，应为 YYYY-MM-DD、YYYY-MM-DD HH:mm[:ss] 或 ISO 时间`);
+  }
+  return ms;
+}
+
+function buildErrorLogFilter(req) {
+  const level = strParam(req, 'level', 16).toLowerCase();
+  if (level && !errorLog.LEVELS.includes(level)) {
+    throw HttpError(400, `level 参数无效（可选：${errorLog.LEVELS.join('/')}）`);
+  }
+  const source = strParam(req, 'source', 40).toLowerCase();
+  if (source && !errorLog.SOURCES.includes(source)) {
+    throw HttpError(400, `source 参数无效（可选：${errorLog.SOURCES.join('/')}）`);
+  }
+  const q = strParam(req, 'q', 100);
+  const fromRaw = strParam(req, 'from', 40);
+  const toRaw = strParam(req, 'to', 40);
+  const fromMs = fromRaw ? parseLogDateBound(fromRaw, 'from', false) : null;
+  const toMsBound = toRaw ? parseLogDateBound(toRaw, 'to', true) : null;
+  if (fromMs !== null && toMsBound !== null && fromMs > toMsBound) {
+    throw HttpError(400, '开始时间必须早于结束时间');
+  }
+  return { level, source, q, from: fromMs, to: toMsBound };
+}
+
+function csvSafeCell(v) {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return csvCell(s);
+}
+
+function collectErrorLogs(filter) {
+  const rows = [];
+  let page = 1;
+  while (page <= 10) {
+    const result = errorLog.query(Object.assign({}, filter, { page, pageSize: 200 }));
+    rows.push(...result.rows);
+    if (rows.length >= result.total || result.rows.length === 0) break;
+    page += 1;
+  }
+  return rows;
+}
+
+function sendErrorLogsCsv(res, filter) {
+  const rows = collectErrorLogs(filter);
+  const header = ['ID', '时间', '级别', '来源', '消息', '堆栈', '上下文', '请求ID'];
+  const lines = [header.map(csvCell).join(',')];
+  for (const r of rows) {
+    lines.push([
+      r.id, r.time, r.level, r.source, r.message, r.stack,
+      JSON.stringify(r.context || {}), r.requestId || ''
+    ].map(csvSafeCell).join(','));
+  }
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="error-logs_${stamp}.csv"`);
+  res.setHeader('X-Export-Rows', String(rows.length));
+  res.setHeader('X-Export-Truncated', 'false');
+  res.send('\uFEFF' + lines.join('\r\n') + '\r\n');
+}
+
+app.get('/api/error-logs', asyncHandler(async (req, res) => {
+  const filter = buildErrorLogFilter(req);
+  const format = strParam(req, 'format', 8).toLowerCase();
+  if (format && format !== 'json' && format !== 'csv') {
+    throw HttpError(400, 'format 参数无效（可选：json/csv）');
+  }
+  if (format === 'csv') {
+    sendErrorLogsCsv(res, filter);
+    return;
+  }
+  const paging = getPaging(req);
+  res.json(errorLog.query({
+    ...filter,
+    page: paging.page,
+    pageSize: paging.pageSize
+  }));
+}));
+
+app.get('/api/error-logs/export.csv', asyncHandler(async (req, res) => {
+  const filter = buildErrorLogFilter(req);
+  sendErrorLogsCsv(res, filter);
+}));
+
+function clearErrorLogsHandler(req, res) {
+  const result = errorLog.clear();
+  console.log(`[access-control] 错误日志已清空：内存 ${result.clearedEntries} 条，删除文件 ${result.deletedFiles} 个`);
+  res.json({
+    ...result,
+    message: `错误日志已清空（内存 ${result.clearedEntries} 条，删除文件 ${result.deletedFiles} 个；不可恢复）`
+  });
+}
+
+app.delete('/api/error-logs', clearErrorLogsHandler);
+app.post('/api/error-logs/clear', clearErrorLogsHandler);
+
+// 前端错误上报：每 IP 每分钟最多 N 条；只接受 JSON 白名单字段。
+const clientErrorRate = new Map();
+const CLIENT_ERROR_WINDOW_MS = 60 * 1000;
+
+function takeClientErrorToken(ip) {
+  const key = ip || 'unknown';
+  const now = Date.now();
+  let rec = clientErrorRate.get(key);
+  if (!rec || now - rec.start >= CLIENT_ERROR_WINDOW_MS) {
+    rec = { start: now, count: 0 };
+    clientErrorRate.set(key, rec);
+  }
+  if (rec.count >= CLIENT_ERROR_RATE_PER_MINUTE) return false;
+  rec.count += 1;
+  if (clientErrorRate.size > 1000) {
+    for (const [k, v] of clientErrorRate) {
+      if (now - v.start >= CLIENT_ERROR_WINDOW_MS) clientErrorRate.delete(k);
+    }
+  }
+  return true;
+}
+
+app.post('/api/client-errors', (req, res) => {
+  if (!req.is('application/json')) {
+    return res.status(415).json({ error: '仅接受 application/json 请求' });
+  }
+  const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
+  if (!takeClientErrorToken(ip)) {
+    return res.status(429).json({
+      error: `前端错误上报过于频繁（每分钟最多 ${CLIENT_ERROR_RATE_PER_MINUTE} 条）`
+    });
+  }
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return res.status(400).json({ error: '请求体必须是 JSON 对象' });
+  }
+  const allowed = ['message', 'stack', 'url', 'line', 'col', 'source'];
+  for (const key of Object.keys(body)) {
+    if (!allowed.includes(key)) {
+      return res.status(400).json({ error: `不支持的请求字段：${key}（仅接受 ${allowed.join('、')}）` });
+    }
+  }
+  if (typeof body.message !== 'string' || body.message.trim() === '') {
+    return res.status(400).json({ error: 'message 必须是非空字符串' });
+  }
+  if (Buffer.byteLength(body.message, 'utf8') > 2048) {
+    return res.status(400).json({ error: 'message 过长（最多 2048 字节）' });
+  }
+  let stack = null;
+  if (body.stack !== undefined && body.stack !== null) {
+    if (typeof body.stack !== 'string') return res.status(400).json({ error: 'stack 必须是字符串' });
+    if (Buffer.byteLength(body.stack, 'utf8') > 4096) {
+      return res.status(400).json({ error: 'stack 过长（最多 4096 字节）' });
+    }
+    stack = body.stack;
+  }
+  let url = null;
+  if (body.url !== undefined && body.url !== null) {
+    if (typeof body.url !== 'string') return res.status(400).json({ error: 'url 必须是字符串' });
+    if (Buffer.byteLength(body.url, 'utf8') > 1024) {
+      return res.status(400).json({ error: 'url 过长（最多 1024 字节）' });
+    }
+    url = body.url;
+  }
+  const lineCol = {};
+  for (const key of ['line', 'col']) {
+    const raw = body[key];
+    if (raw === undefined || raw === null || raw === '') {
+      lineCol[key] = null;
+    } else if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 1000000000) {
+      return res.status(400).json({ error: `${key} 必须是非负整数` });
+    } else {
+      lineCol[key] = raw;
+    }
+  }
+  if (body.source !== undefined && body.source !== null && body.source !== '' && body.source !== 'client') {
+    return res.status(400).json({ error: 'source 只能为 client' });
+  }
+  const headerReqId = req.headers && req.headers['x-request-id'];
+  const requestId = typeof headerReqId === 'string' && headerReqId.trim() !== ''
+    ? headerReqId.trim().slice(0, 100)
+    : undefined;
+  try {
+    errorLog.log({
+      level: 'error',
+      source: 'client',
+      message: body.message,
+      stack,
+      requestId,
+      context: {
+        operation: 'client-report',
+        url,
+        line: lineCol.line,
+        col: lineCol.col,
+        ip
+      }
+    });
+  } catch (logErr) { /* 日志失败不影响上报响应 */ }
+  res.status(204).end();
+});
 
 app.get('/api/overview', asyncHandler(async (req, res) => {
   const now = new Date();
@@ -1294,22 +1562,68 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: '接口不存在' });
 });
 
-app.use((err, req, res, next) => {
+const http4xxLogState = { windowStart: 0, count: 0 };
+function allowHttp4xxLog() {
+  const now = Date.now();
+  if (now - http4xxLogState.windowStart >= 60000) {
+    http4xxLogState.windowStart = now;
+    http4xxLogState.count = 0;
+  }
+  if (http4xxLogState.count >= LOG_HTTP_4XX_PER_MINUTE) return false;
+  http4xxLogState.count += 1;
+  return true;
+}
+
+function errorHandler(err, req, res, next) {
   if (res.headersSent) return next(err);
   const status = err.status || 500;
+  const method = req.method;
+  const url = req.originalUrl || req.url || '';
+  const elapsedMs = typeof req._startedAt === 'number' ? Date.now() - req._startedAt : undefined;
+  const reqIdHeader = req.headers && req.headers['x-request-id'];
+  const requestId = typeof reqIdHeader === 'string' && reqIdHeader.trim() !== ''
+    ? reqIdHeader.trim().slice(0, 100)
+    : undefined;
   if (status >= 500) {
-    console.error(`[access-control] 请求失败 ${req.method} ${req.originalUrl}: ${err.message}`);
+    console.error(`[access-control] 请求失败 ${method} ${url}: ${err.message}`);
+    try {
+      errorLog.log({
+        level: 'error',
+        source: 'http',
+        message: err.message || '请求处理失败',
+        stack: err.stack,
+        requestId,
+        // 不记录请求体，避免密码等字段进入日志；query 由 error-log 递归脱敏。
+        context: { method, url, status, elapsedMs, query: req.query || {} }
+      });
+    } catch (logErr) { /* 日志失败不影响错误响应 */ }
+  } else if (LOG_HTTP_4XX && allowHttp4xxLog()) {
+    try {
+      errorLog.log({
+        level: 'warn',
+        source: 'http',
+        message: err.message || '请求失败',
+        stack: err.stack,
+        requestId,
+        context: { method, url, status, elapsedMs, query: req.query || {} }
+      });
+    } catch (logErr) { /* 日志失败不影响错误响应 */ }
   }
   res.status(status).json({
     error: status >= 500 && !err.expose ? '查询失败，请检查服务日志或数据库连接' : err.message
   });
-});
+}
+
+app.use(errorHandler);
+app.errorMiddleware = errorHandler;
+app.resetClientErrorRateLimit = () => { clientErrorRate.clear(); };
 
 const HOST = (config.server && config.server.host) || '127.0.0.1';
 const PORT = Number(config.server && config.server.port) || 8099;
 
 let server = null;
 if (require.main === module) {
+  errorLog.installProcessHandlers();
   server = app.listen(PORT, HOST, () => {
     console.log(`[access-control] 只读门禁查询服务已启动: http://${HOST}:${PORT}  (DB ${dbInfo.server}:${dbInfo.port}/${dbInfo.database})`);
   });

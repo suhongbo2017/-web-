@@ -9,6 +9,7 @@
     cards: { page: 1, filters: {}, sort: null, order: null, rows: [] },
     reports: { page: 1, filters: {} },
     alarms: { page: 1, filters: {} },
+    errors: { page: 1, filters: {}, expandedId: null, data: null },
     departments: [],
     jobs: [],
     doortimeIncludeDeleted: false,
@@ -95,8 +96,109 @@
     }
   }
 
+  // ---------------- 前端错误上报（window.onerror / unhandledrejection / API 失败） ----------------
+  const clientReportTimes = [];
+
+  function truncateUtf8(s, maxBytes) {
+    const str = String(s === null || s === undefined ? '' : s);
+    if (maxBytes <= 0) return '';
+    let size;
+    try { size = new Blob([str]).size; } catch (err) { size = str.length; }
+    if (size <= maxBytes) return str;
+    let lo = 0;
+    let hi = str.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const partSize = new Blob([str.slice(0, mid)]).size;
+      if (partSize <= Math.max(0, maxBytes - 3)) lo = mid;
+      else hi = mid - 1;
+    }
+    return str.slice(0, lo) + '...';
+  }
+
+  // 防递归：只用 sendBeacon/原始 fetch，失败静默不重试；不经过 api()/fetchWithReport()。
+  function reportClientError(payload) {
+    try {
+      const now = Date.now();
+      while (clientReportTimes.length && now - clientReportTimes[0] >= 60000) clientReportTimes.shift();
+      if (clientReportTimes.length >= 30) return;
+      clientReportTimes.push(now);
+      const p = payload && typeof payload === 'object' ? payload : {};
+      const message = truncateUtf8((p.message && String(p.message)) || '前端错误', 2048);
+      if (!message.trim()) return;
+      const data = {
+        message,
+        stack: truncateUtf8(p.stack || '', 4096),
+        url: truncateUtf8(p.url || location.href || '', 1024),
+        line: Number.isFinite(Number(p.line)) ? Math.max(0, Math.trunc(Number(p.line))) : 0,
+        col: Number.isFinite(Number(p.col)) ? Math.max(0, Math.trunc(Number(p.col))) : 0,
+        source: 'client'
+      };
+      const body = JSON.stringify(data);
+      if (navigator.sendBeacon) {
+        const blob = new Blob([body], { type: 'application/json' });
+        if (navigator.sendBeacon('/api/client-errors', blob)) return;
+      }
+      fetch('/api/client-errors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        keepalive: true
+      }).catch(() => { /* 上报失败不重试，避免递归 */ });
+    } catch (err) { /* 上报失败不影响页面 */ }
+  }
+
+  async function fetchWithReport(url, options) {
+    let res;
+    try {
+      res = await fetch(url, options);
+    } catch (err) {
+      reportClientError({
+        message: `接口网络错误：${(err && err.message) || err}（${url}）`,
+        stack: err && err.stack,
+        url: location.href,
+        line: 0,
+        col: 0
+      });
+      throw err;
+    }
+    // 仅上报网络/5xx；4xx 属于业务校验错误，不记录。
+    if (res.status >= 500) {
+      reportClientError({
+        message: `接口请求失败 HTTP ${res.status}：${url}`,
+        stack: '',
+        url: location.href,
+        line: 0,
+        col: 0
+      });
+    }
+    return res;
+  }
+
+  window.onerror = function (message, source, lineno, colno, error) {
+    reportClientError({
+      message: (error && error.message) || String(message || 'window.onerror'),
+      stack: error && error.stack,
+      url: source || location.href,
+      line: Number.isFinite(Number(lineno)) ? Number(lineno) : 0,
+      col: Number.isFinite(Number(colno)) ? Number(colno) : 0
+    });
+    return false;
+  };
+
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event && event.reason;
+    reportClientError({
+      message: (reason && reason.message) || ('unhandledrejection: ' + String(reason)),
+      stack: reason && reason.stack,
+      url: location.href,
+      line: 0,
+      col: 0
+    });
+  });
+
   async function apiSend(path, method, body) {
-    const res = await fetch(path, {
+    const res = await fetchWithReport(path, {
       method,
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body)
@@ -120,10 +222,15 @@
       }
     }
     const url = qs.toString() ? path + '?' + qs.toString() : path;
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    const res = await fetchWithReport(url, { headers: { Accept: 'application/json' } });
     let body = null;
     try { body = await res.json(); } catch (err) { /* ignore */ }
-    if (!res.ok) throw new Error((body && body.error) || ('HTTP ' + res.status));
+    if (!res.ok) {
+      const err = new Error((body && body.error) || ('HTTP ' + res.status));
+      err.status = res.status;
+      err.data = body;
+      throw err;
+    }
     return body;
   }
 
@@ -314,7 +421,7 @@
     btn.textContent = '导出中…';
     if (noteEl) noteEl.textContent = '';
     try {
-      const res = await fetch(url);
+      const res = await fetchWithReport(url);
       if (!res.ok) {
         let msg = 'HTTP ' + res.status;
         try {
@@ -1247,6 +1354,96 @@
     }
   }
 
+  // ---------------- 错误日志 ----------------
+  function fmtLogTime(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso || '');
+    return `${localDateStr(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  }
+
+  function errorLevelBadge(level) {
+    return level === 'warn'
+      ? '<span class="badge warn">warn</span>'
+      : '<span class="badge bad">error</span>';
+  }
+
+  function renderErrorLogs() {
+    const st = state.errors;
+    const data = st.data;
+    if (!data) return;
+    $('#error-logs-meta').textContent = `共 ${fmtNum(data.total)} 条（内存最近 500 条）`;
+    const tbody = $('#error-logs-body');
+    if (!data.rows.length) {
+      tbody.innerHTML = emptyRow(4, '暂无错误日志');
+    } else {
+      tbody.innerHTML = data.rows.map((r) => {
+        const id = String(r.id);
+        const expanded = st.expandedId === id;
+        let ctxText;
+        try {
+          ctxText = JSON.stringify(r.context || {}, null, 2);
+        } catch (err) {
+          ctxText = '（上下文无法序列化）';
+        }
+        let html = `
+        <tr class="error-row${expanded ? ' expanded' : ''}" data-error-id="${esc(id)}" tabindex="0" title="点击展开/收起详情">
+          <td class="mono">${esc(fmtLogTime(r.time))}</td>
+          <td>${errorLevelBadge(r.level)}</td>
+          <td class="mono">${esc(r.source)}</td>
+          <td class="wrap error-msg"><span class="error-ind" aria-hidden="true">${expanded ? '▾' : '▸'}</span>${esc(r.message)}</td>
+        </tr>`;
+        if (expanded) {
+          html += `
+        <tr class="error-detail-row" data-detail-for="${esc(id)}">
+          <td colspan="4">
+            <div class="error-detail">
+              <div class="error-detail-meta">
+                <span>ID ${esc(r.id)}</span>
+                <span>原始时间 ${esc(r.time)}</span>
+                ${r.requestId ? `<span>请求ID ${esc(r.requestId)}</span>` : ''}
+              </div>
+              <div class="error-detail-label">堆栈（只读）</div>
+              <pre class="error-pre">${esc(r.stack || '（无堆栈）')}</pre>
+              <div class="error-detail-label">上下文 context（只读 JSON）</div>
+              <pre class="error-pre">${esc(ctxText)}</pre>
+            </div>
+          </td>
+        </tr>`;
+        }
+        return html;
+      }).join('');
+    }
+    renderPager('error-logs-pager', data, (p) => {
+      st.page = p;
+      run(loadErrorLogs);
+    });
+  }
+
+  async function loadErrorLogs() {
+    const st = state.errors;
+    const data = await api('/api/error-logs', Object.assign({}, st.filters, { page: st.page }));
+    st.data = data;
+    if (st.expandedId !== null && !data.rows.some((r) => String(r.id) === String(st.expandedId))) {
+      st.expandedId = null;
+    }
+    renderErrorLogs();
+  }
+
+  function exportErrorLogs() {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(state.errors.filters)) {
+      if (v !== '' && v !== null && v !== undefined) qs.set(k, v);
+    }
+    const url = '/api/error-logs/export.csv' + (qs.toString() ? '?' + qs.toString() : '');
+    return downloadCsv(url, $('#error-logs-export-note'), $('#error-logs-export'), 'error-logs.csv', '导出 CSV');
+  }
+
+  function toggleErrorDetail(id) {
+    const st = state.errors;
+    st.expandedId = String(st.expandedId) === String(id) ? null : String(id);
+    renderErrorLogs();
+  }
+
   // ---------------- 导航 / 表单 ----------------
   const loaders = {
     overview: loadOverview,
@@ -1258,7 +1455,8 @@
     access: loadAccess,
     schedule: loadSchedule,
     dict: loadDict,
-    doors: loadDoors
+    doors: loadDoors,
+    errors: loadErrorLogs
   };
 
   function switchView(view) {
@@ -1349,6 +1547,47 @@
     updateSortHeaders('cards-table', state.cards);
     wireFilterForm('alarms-form', 'alarms', 'alarms-reset');
     wireFilterForm('reports-form', 'reports', 'reports-reset', applyDefaultReportFilters);
+    wireFilterForm('error-logs-form', 'errors', 'error-logs-reset');
+
+    $('#error-logs-refresh').addEventListener('click', () => run(loadErrorLogs));
+    $('#error-logs-export').addEventListener('click', () => run(exportErrorLogs));
+    $('#error-logs-clear').addEventListener('click', () => {
+      const ok = window.confirm(
+        '确认清空全部错误日志？\n\n' +
+        '此操作不可恢复：将清空内存中的最近 500 条日志，并删除 logs/ 目录下全部受管 error-YYYY-MM-DD.log 文件。\n' +
+        '清空动作会在当日日志文件中保留一条操作记录（不在当前页面列表中显示）。'
+      );
+      if (!ok) return;
+      run(async () => {
+        const data = await apiSend('/api/error-logs', 'DELETE');
+        showNotice(data.message || '错误日志已清空');
+        state.errors.expandedId = null;
+        state.errors.page = 1;
+        await loadErrorLogs();
+      });
+    });
+    $('#error-logs-test-client').addEventListener('click', () => {
+      reportClientError({
+        message: '前端测试错误上报（人工触发）',
+        stack: 'Error: 前端测试错误上报（人工触发）\n    at test-client-button',
+        url: location.href,
+        line: 0,
+        col: 0
+      });
+      showNotice('已发送一条前端测试错误，请稍后点击“刷新”查看（页面不会崩溃）');
+    });
+    $('#error-logs-body').addEventListener('click', (e) => {
+      const tr = e.target.closest('tr.error-row[data-error-id]');
+      if (!tr) return;
+      toggleErrorDetail(tr.dataset.errorId);
+    });
+    $('#error-logs-body').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const tr = e.target.closest('tr.error-row[data-error-id]');
+      if (!tr) return;
+      e.preventDefault();
+      toggleErrorDetail(tr.dataset.errorId);
+    });
 
     $('#events-export').addEventListener('click', () => run(exportEvents));
     $('#events-reset').addEventListener('click', () => {

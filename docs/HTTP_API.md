@@ -25,7 +25,10 @@
   - `POST /api/download/card`
   - `POST /api/download/cards`
   - `POST /api/download/update`
-- 常见状态码：`400` 参数/格式/业务校验错误；`404` 记录不存在或未知接口；`405` 非白名单方法；`409` 唯一性冲突、状态冲突、记录已删除、部门/职位仍被引用或已有下发指令正在执行；`500` 数据库/服务器错误（默认返回通用提示，写接口校验类错误返回具体原因）；`502` 门禁软件返回失败/非法应答/等待应答超时；`503` 门禁软件控制接口未启用、应答端口被占用或缺少可用 `TUser` 账号。
+  - `DELETE /api/error-logs`
+  - `POST /api/error-logs/clear`
+  - `POST /api/client-errors`
+- 常见状态码：`400` 参数/格式/业务校验错误；`404` 记录不存在或未知接口；`405` 非白名单方法；`409` 唯一性冲突、状态冲突、记录已删除、部门/职位仍被引用或已有下发指令正在执行；`415` `POST /api/client-errors` 非 JSON 请求；`429` 前端错误上报超过每分钟限制；`500` 数据库/服务器错误（默认返回通用提示，写接口校验类错误返回具体原因）；`502` 门禁软件返回失败/非法应答/等待应答超时；`503` 门禁软件控制接口未启用、应答端口被占用或缺少可用 `TUser` 账号。
 - `GET /api/health` 返回 `writeEndpoints` 当前白名单列表。
 
 ## 字段语义（与旧软件核对）
@@ -317,6 +320,79 @@ curl -X POST 'http://127.0.0.1:8099/api/download/update' \
 curl -i -X POST 'http://127.0.0.1:8099/api/download/opendoor' \
   -H 'Content-Type: application/json' -d '{}'
 ```
+
+## 错误日志接口（诊断）
+
+错误日志由 `lib/error-log.js` 管理：内存环形缓冲最近 500 条（快速查询）+ 按本地日期追加 JSONL 到 `logs/error-YYYY-MM-DD.log`（默认保留 10 天，单文件 5MB 上限）。日志条目字段：`id`、`time`（ISO UTC）、`level`（`error`/`warn`）、`source`（`server`/`http`/`db`/`control-download`/`client`/`uncaught`）、`message`（≤2KB）、`stack`（≤4KB，可截断）、`context`（脱敏后的 JSON 对象）、`requestId`（可选）。脱敏规则见 README“错误日志”章节；接口不读取任意路径，只操作本应用受管日志。
+
+### `GET /api/error-logs`
+
+查询参数（均为单个字符串，重复参数返回 `400`）：
+
+| 参数 | 说明 |
+| --- | --- |
+| `level` | `error` 或 `warn`，省略=全部 |
+| `source` | `server` / `http` / `db` / `control-download` / `client` / `uncaught`，省略=全部 |
+| `q` | 关键字（内存过滤，匹配消息/堆栈/上下文字段值/来源等，大小写不敏感，不拼接 SQL） |
+| `from` / `to` | `YYYY-MM-DD`（按本地日 00:00:00 / 23:59:59.999）或 `YYYY-MM-DD HH:mm[:ss]` / ISO 时间；`from` 不得晚于 `to` |
+| `page` | 页码，默认 `1`，范围 1–10000 |
+| `pageSize` | 每页条数，默认 `50`，上限 `200` |
+| `format` | `json`（默认）或 `csv`（等价导出 CSV，忽略分页导出全部匹配条目） |
+
+响应 `200`：
+
+```json
+{
+  "total": 3,
+  "page": 1,
+  "pageSize": 50,
+  "totalPages": 1,
+  "rows": [
+    {
+      "id": 3,
+      "time": "2026-12-16T04:05:06.789Z",
+      "level": "error",
+      "source": "client",
+      "message": "前端异常 token=[REDACTED]",
+      "stack": "Error: ...",
+      "context": { "operation": "client-report", "url": "http://127.0.0.1:8099/", "line": 1, "col": 2 },
+      "requestId": null
+    }
+  ]
+}
+```
+
+按时间倒序（最新在前）；参数非法（未知 `level`/`source`、非法日期、`pageSize>200`、重复参数、未知 `format`）返回 `400`。
+
+### `GET /api/error-logs/export.csv`
+
+接受与 `GET /api/error-logs` 相同的筛选参数（忽略分页），导出当前内存中全部匹配条目（最多 500 条）。响应 `text/csv; charset=utf-8`，带 UTF-8 BOM，文件名 `error-logs_<时间>.csv`，响应头 `X-Export-Rows` / `X-Export-Truncated: false`。列：`ID,时间,级别,来源,消息,堆栈,上下文,请求ID`；引号/逗号/换行按 CSV 转义，以 `= + - @` 等开头的单元格加 `'` 前缀防公式注入。
+
+### `DELETE /api/error-logs` / `POST /api/error-logs/clear`
+
+清空内存日志并删除 `logs/` 下全部受管 `error-YYYY-MM-DD.log` 文件；清空动作本身向当日文件追加一条 `source=server`、`operation=clear` 的操作记录（不进入内存，因此清空后 `GET /api/error-logs` 返回 `total:0, rows:[]`）。不可恢复，页面有确认提示。响应示例：
+
+```json
+{ "ok": true, "clearedEntries": 5, "deletedFiles": 2, "failedFiles": 0, "message": "错误日志已清空（内存 5 条，删除文件 2 个；不可恢复）" }
+```
+
+非白名单方法（如 `PUT /api/error-logs`、`POST /api/error-logs`）返回 `405`。
+
+### `POST /api/client-errors`
+
+接收前端 `window.onerror` / `unhandledrejection` / API 网络错误与 5xx 上报。仅接受 `Content-Type: application/json`（否则 `415`），请求体必须为 JSON 对象且只允许以下字段（额外字段 `400`）：
+
+| 字段 | 必填 | 限制 |
+| --- | --- | --- |
+| `message` | 是 | 非空字符串，UTF-8 ≤ 2048 字节 |
+| `stack` | 否 | 字符串，UTF-8 ≤ 4096 字节 |
+| `url` | 否 | 字符串，UTF-8 ≤ 1024 字节 |
+| `line` / `col` | 否 | 非负整数（0–1000000000），省略/`null` 存 `null` |
+| `source` | 否 | 仅允许 `client`（省略默认 client） |
+
+- 限流：每 IP 每分钟默认最多 30 条（`config.errorLog.clientRatePerMinute`，1–600），超出返回 `429`（`{error:"前端错误上报过于频繁…"}`）；请求会先在限流窗口计数。
+- 超限/字段非法返回 `400`；成功返回 `204`（无响应体），写入 `source=client`、`level=error` 日志（`context` 含 `url/line/col/ip/operation=client-report`，`message`/`stack`/`url` 均先脱敏截断；`X-Request-Id` 头写入 `requestId`）。
+- 前端上报使用 `sendBeacon`（降级为原始 `fetch`），上报失败不重试、不递归触发新上报。
 
 ## 只读查询接口
 
