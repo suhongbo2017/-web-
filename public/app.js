@@ -87,6 +87,35 @@
     }
   }
 
+  function setFormError(el, msg) {
+    if (!el) return;
+    el.textContent = msg || '';
+    el.hidden = !msg;
+  }
+
+  async function doFormAction(label, errorEl, fn) {
+    try {
+      clearError();
+      setFormError(errorEl, '');
+      await fn();
+    } catch (err) {
+      showError(label + '：' + err.message);
+      setFormError(errorEl, err.message);
+    }
+  }
+
+  function isCardNoOutOfRange(cardNo) {
+    const s = String(cardNo || '').trim();
+    if (!/^\d+$/.test(s)) return false;
+    const digits = s.replace(/^0+/, '') || '0';
+    return digits.length > 8 || (digits.length === 8 && digits > '16777215');
+  }
+
+  function cardNoRangeBadge(cardNo) {
+    if (!isCardNoOutOfRange(cardNo)) return '';
+    return ' <span class="badge warn" title="超过 24 位范围（最大 16777215），旧门禁软件会截断导致无法下发">超范围</span>';
+  }
+
   async function run(fn) {
     try {
       clearError();
@@ -492,7 +521,7 @@
         <tr>
           <td class="mono">${esc(r.employeeCode || '—')}</td>
           <td>${esc(r.employeeName || '—')}</td>
-          <td class="mono">${esc(r.cardNo || '—')}</td>
+          <td class="mono">${esc(r.cardNo || '—')}${cardNoRangeBadge(r.cardNo)}</td>
           <td>${esc(r.deptName || '—')}</td>
           <td>${esc(r.jobName || '—')}</td>
           <td>${stateBadge(r.stateCode, r.state)}</td>
@@ -531,6 +560,7 @@
     form.elements.birthday.value = row.birthday || '';
     form.elements.endDate.value = row.endDate || '';
     form.elements.note.value = row.note || '';
+    setFormError($('#employee-edit-error'), '');
     updateEmployeeModalState(row);
     $('#employee-edit-title').textContent = `编辑员工 #${row.employeeId}`;
     $('#employee-edit-modal').hidden = false;
@@ -557,7 +587,7 @@
     } else {
       tbody.innerHTML = data.rows.map((r) => `
         <tr>
-          <td class="mono">${esc(r.cardNo || '—')}</td>
+          <td class="mono">${esc(r.cardNo || '—')}${cardNoRangeBadge(r.cardNo)}</td>
           <td>${esc(r.employeeName || '—')}</td>
           <td class="mono">${esc(r.employeeCode || '—')}</td>
           <td>${esc(r.deptName || '—')}</td>
@@ -584,6 +614,7 @@
     form.elements.employeeId.value = row.employeeId;
     $('#card-modal-info').textContent =
       `员工 #${row.employeeId} · ${row.employeeName || '（无姓名）'} · 工号 ${row.employeeCode || '—'} · 当前卡号 ${row.cardNo || '无'}`;
+    setFormError($('#card-form-error'), '');
     $('#card-modal-title').textContent = row.cardNo ? '换卡' : '绑卡';
     $('#card-modal').hidden = false;
     form.elements.cardNo.focus();
@@ -1599,6 +1630,7 @@
     // 人员新增
     const createPanel = $('#employee-create-panel');
     const createForm = $('#employee-create-form');
+    const createError = $('#employee-create-error');
     let createEndDateManual = false;
 
     function setCreateDeptDefault() {
@@ -1666,6 +1698,7 @@
     $('#employee-create-toggle').addEventListener('click', () => {
       createPanel.hidden = !createPanel.hidden;
       if (!createPanel.hidden) {
+        setFormError(createError, '');
         initCreateFormDefaults();
         const first = createForm.querySelector('input[name="employeeName"]');
         if (first) first.focus();
@@ -1675,6 +1708,7 @@
       createForm.reset();
       createEndDateManual = false;
       createPanel.hidden = true;
+      setFormError(createError, '');
     });
     createForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1685,7 +1719,7 @@
         return;
       }
       codeInput.setCustomValidity('');
-      doAction('新增失败', async () => {
+      doFormAction('新增失败', createError, async () => {
         const btn = $('#employee-create-submit');
         btn.disabled = true;
         try {
@@ -1751,7 +1785,7 @@
     });
     editForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      doAction('保存失败', async () => {
+      doFormAction('保存失败', $('#employee-edit-error'), async () => {
         const id = editForm.elements.employeeId.value;
         const body = {
           employeeName: editForm.elements.employeeName.value.trim(),
@@ -1834,7 +1868,7 @@
     });
     cardForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      doAction('换卡失败', async () => {
+      doFormAction('换卡失败', $('#card-form-error'), async () => {
         const id = cardForm.elements.employeeId.value;
         const btn = $('#card-submit');
         btn.disabled = true;

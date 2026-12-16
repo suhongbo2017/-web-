@@ -122,7 +122,8 @@
               <input type="text" name="employeeCode" maxlength="50" required placeholder="必填，自动预填下一个可用号">
             </label>
             <label>卡号
-              <input type="text" name="cardNo" maxlength="50" placeholder="可空，不可重复">
+              <input type="text" name="cardNo" maxlength="50" max="16777215" inputmode="numeric" placeholder="可空，不可重复" title="纯数字，0-16777215（24 位）">
+              <span class="hint">纯数字，≤16777215（24位）；可留空表示无卡</span>
             </label>
             <label>部门
               <select name="deptId" id="create-dept">
@@ -139,6 +140,7 @@
               <input type="text" name="note" maxlength="50" placeholder="Note1（最多 50 字符）">
             </label>
           </div>
+          <p class="form-error" id="employee-create-error" role="alert" hidden></p>
           <div class="filter-actions">
             <button type="submit" class="btn primary" id="employee-create-submit">保存新增</button>
             <button type="button" class="btn" id="employee-create-cancel">取消</button>
@@ -672,7 +674,8 @@
               <input type="text" name="employeeCode" maxlength="50" required>
             </label>
             <label>卡号
-              <input type="text" name="cardNo" maxlength="50" placeholder="留空=解绑">
+              <input type="text" name="cardNo" maxlength="50" max="16777215" inputmode="numeric" placeholder="留空=解绑" title="纯数字，0-16777215（24 位）">
+              <span class="hint">纯数字，≤16777215（24位）；留空=解绑；历史高卡号不修改时不校验</span>
             </label>
             <label>部门
               <select name="deptId" id="edit-dept">
@@ -700,6 +703,7 @@
               <input type="text" name="note" maxlength="50" placeholder="Note1">
             </label>
           </div>
+          <p class="form-error" id="employee-edit-error" role="alert" hidden></p>
           <div class="modal-actions">
             <button type="submit" class="btn primary" id="employee-edit-submit">保存修改</button>
             <button type="button" class="btn" id="employee-edit-cancel">取消</button>
@@ -727,9 +731,11 @@
           <input type="hidden" name="employeeId">
           <div class="filter-grid">
             <label><span>新卡号 <span class="req">*</span></span>
-              <input type="text" name="cardNo" maxlength="50" required placeholder="卡号不可与其他员工重复">
+              <input type="text" name="cardNo" maxlength="50" max="16777215" inputmode="numeric" required placeholder="卡号不可与其他员工重复" title="纯数字，0-16777215（24 位）">
+              <span class="hint">纯数字，≤16777215（24位）；不可与其他员工重复</span>
             </label>
           </div>
+          <p class="form-error" id="card-form-error" role="alert" hidden></p>
           <div class="modal-actions">
             <button type="submit" class="btn primary" id="card-submit">保存</button>
             <button type="button" class="btn" id="card-cancel">取消</button>

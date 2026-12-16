@@ -138,7 +138,7 @@ node server.js                        # 或 npm start
 | `PUT /api/employees/:id` | PUT | 编辑未删除员工（姓名/工号/卡号/部门/职位/性别/出生日期/有效期/备注），写 `TLog` `Event=编辑人员资料` |
 | `POST /api/employees/:id/status` | POST | 停用/启用（`EmpEnable`，`{enabled:true/false}`），写 `TLog` `Event=注销/取消注销` |
 | `POST /api/employees/:id/blacklist` | POST | 移入/移出黑名单（`TEmployee.isBlackCard`，`{blacklisted:true/false}`），写 `TLog` `Event=黑名单` |
-| `PUT /api/employees/:id/card` | PUT | 绑定/换卡（`{cardNo}`，重复 409），写 `TLog` `Event=编辑人员资料` |
+| `PUT /api/employees/:id/card` | PUT | 绑定/换卡（`{cardNo}`，纯数字 0..16777215，重复 409），写 `TLog` `Event=编辑人员资料` |
 | `DELETE /api/employees/:id/card` | DELETE | 解绑卡片（清空 `CardNo`），写 `TLog` `Event=编辑人员资料` |
 | `DELETE /api/employees/:id` | DELETE | 软删除员工（按旧软件语义置 `Deleted=1`/`EmpEnable=0`/`isBlackCard=0`、清空工号/姓名/卡号 + 写 2 条 `TLog`） |
 | `POST/PUT/DELETE /api/departments[/:id]` | 写 | 部门新增/改名/删除（TDeptA 无软删除列；被引用返回 409，未引用物理删除并写 `TLog`） |
@@ -161,7 +161,7 @@ node server.js                        # 或 npm start
 | --- | --- | --- |
 | `employeeName` | 否 | 姓名，最多 50 字符；可不传/传空，存空字符串 `''`（列表显示“—/ID”，日志与删除均兼容空名） |
 | `employeeCode` | 否（前端表单必填） | 工号，最多 50 字符。前端新增表单自动预填下一个可用工号并设 `required`（清空或纯空格提交被拦截）；后端未传/`null`/空字符串时在事务内按现有最大可转 int 纯数字工号（1–9 位数字）`+1` 自动生成（当前 11272 → 11273）；传入非空时照旧校验唯一性，重复返回 409 |
-| `cardNo` | 否 | 卡号，最多 50 字符；重复返回 409 并说明占用者 |
+| `cardNo` | 否 | 卡号，最多 50 字符；空=无卡。非空必须是纯数字且 0..16777215（24 位，旧控制器上限），超范围或非法返回 400（“卡号超过 24 位范围（最大 16777215），旧门禁软件会截断导致无法下发”）；重复返回 409 并说明占用者。原因：旧软件 `DownloadCard` 按低 24 位截断后与 `TEmployee.CardNo` 比对，更大的卡号会下发失败“操作的对象不存在” |
 | `deptId` | 否 | 部门 ID（`TDeptA.DeptID`）。**未传/`null`/空串** → 按名称查 `TDeptA.DeptName='金恒晟科技'` 得到 DeptID（不硬编码 ID；找不到返回 400）；**显式传 `0`** → 保留未分配；`>0` 必须存在于 `TDeptA`（400） |
 | `regDate` | 否 | 登记日期 `YYYY-MM-DD`，默认今天 00:00:00（前端默认填今天） |
 | `endDate` | 否 | 有效期至 `YYYY-MM-DD`（存 23:59:59），默认 `regDate + 5 年` 同月同日 23:59:59；登记日期为 2/29 且目标年非闰年时取 2/28。前端默认自动填“登记日期+5年”，修改登记日期且未手动改有效期时自动重算，用户可手动覆盖 |
@@ -182,10 +182,10 @@ curl 'http://127.0.0.1:8099/api/employees/next-code'
 
 ### 编辑/状态/黑名单/卡片接口
 
-- `PUT /api/employees/:id`：请求体字段 `employeeName`、`employeeCode`、`cardNo`、`deptId`、`jobId`、`sex`（`0` 男 / `1` 女）、`birthday`（`YYYY-MM-DD`，空清空）、`endDate`（`YYYY-MM-DD` 存 `23:59:59`）、`note`（`Note1`）。未提供字段保持不变；无变化时返回 `changed:false` 且不写库。校验：工号最终非空（姓名可为空，空串可保存/清空）、工号/卡号唯一（409）、部门/职位存在（400）、有效期不早于登记日期（400）、已删除员工 409。
+- `PUT /api/employees/:id`：请求体字段 `employeeName`、`employeeCode`、`cardNo`、`deptId`、`jobId`、`sex`（`0` 男 / `1` 女）、`birthday`（`YYYY-MM-DD`，空清空）、`endDate`（`YYYY-MM-DD` 存 `23:59:59`）、`note`（`Note1`）。未提供字段保持不变；无变化时返回 `changed:false` 且不写库。校验：工号最终非空（姓名可为空，空串可保存/清空）、工号/卡号唯一（409）、部门/职位存在（400）、有效期不早于登记日期（400）、已删除员工 409。卡号仅在发生变化时校验：新卡号非空必须为纯数字且 0..16777215（24 位，超范围 400）；与库内原值相同则不校验范围，便于继续编辑历史高卡号员工的其他字段。
 - `POST /api/employees/:id/status`：`{ "enabled": true | false }`。停用对应旧软件“注销”：`EmpEnable=0` 写 `TLog Event='注销'`（`取消注销: True -> False`）；启用写 `Event='取消注销'`（`False -> True`）。
 - `POST /api/employees/:id/blacklist`：`{ "blacklisted": true | false }`。黑名单来源为 `TEmployee.isBlackCard`（已查证 `Blcklist` 为空表且无引用、`TEmployeeBlack` 不存在、`VEmployee` 直接读取 `TEmployee.isBlackCard`）；写 `TLog Event='黑名单'`。
-- `PUT /api/employees/:id/card`：`{ "cardNo": "..." }` 绑定/换卡，卡号重复 409（排除本人）；`DELETE /api/employees/:id/card` 解绑；均写 `TLog Event='编辑人员资料'`。
+- `PUT /api/employees/:id/card`：`{ "cardNo": "..." }` 绑定/换卡，始终校验新卡号为纯数字且 0..16777215（24 位，否则 400；超范围提示“卡号超过 24 位范围（最大 16777215），旧门禁软件会截断导致无法下发”），卡号重复 409（排除本人）；`DELETE /api/employees/:id/card` 解绑；均写 `TLog Event='编辑人员资料'`。
 - 部门/职位：`POST /api/departments`、`PUT /api/departments/:id`、`DELETE /api/departments/:id` 与 `/api/jobs` 同构；删除前检查 `TEmployee`（部门还检查 `TUserDept`）引用，仍被引用返回 409；无软删除列，未引用时物理删除并写 `TLog` `Event='部门'/'职位'`。
 
 查询参数：

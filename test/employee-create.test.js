@@ -24,7 +24,7 @@ if (!fs.existsSync(realConfigPath)) {
   process.env.ACCESS_ERROR_LOG_DIR = path.join(tmpDir, 'logs');
 
   const app = require('../server');
-  const { sql, query, closePool } = require('../lib/db');
+  const { sql, query, withTransaction, closePool } = require('../lib/db');
 
   let httpServer;
   let baseUrl;
@@ -46,6 +46,26 @@ if (!fs.existsSync(realConfigPath)) {
 
   function deleteJson(pathname) {
     return jsonFetch(pathname, { method: 'DELETE', headers: { Accept: 'application/json' } });
+  }
+
+  function putJson(pathname, body) {
+    return jsonFetch(pathname, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body)
+    });
+  }
+
+  async function pickFreeCardNo() {
+    for (let i = 0; i < 20; i++) {
+      const candidate = String(16000000 + Math.floor(Math.random() * 777216));
+      const rows = await query(
+        `SELECT TOP 1 EmployeeID FROM TEmployee WHERE CardNo = @cardNo`,
+        [{ name: 'cardNo', type: sql.NVarChar(50), value: candidate }]
+      );
+      if (!rows.length) return candidate;
+    }
+    throw new Error('无法从 24 位范围内找到空闲测试卡号');
   }
 
   function pad2(n) {
@@ -141,7 +161,7 @@ if (!fs.existsSync(realConfigPath)) {
 
     const today = localToday();
     const endDate = expectedEndDate(today);
-    const uniqueCard = 'V4T' + Date.now() + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+    const uniqueCard = await pickFreeCardNo();
     const activeIds = new Set();
     let testEmployeeId = null;
 
@@ -203,6 +223,54 @@ if (!fs.existsSync(realConfigPath)) {
       const dupCard = await postJson('/api/employees', { employeeName: '重复卡号测试', cardNo: uniqueCard });
       assert.equal(dupCard.status, 409);
       assert.match(dupCard.body.error, /卡号/);
+
+      // 24 位卡号范围校验（只操作自建测试员工）
+      const badCreateHigh = await postJson('/api/employees', { cardNo: '16777216' });
+      assert.equal(badCreateHigh.status, 400);
+      assert.match(badCreateHigh.body.error, /24 位范围（最大 16777215）/);
+      const badCreateFormat = await postJson('/api/employees', { cardNo: '12AB' });
+      assert.equal(badCreateFormat.status, 400);
+      assert.match(badCreateFormat.body.error, /纯数字/);
+      const badPutHigh = await putJson(`/api/employees/${emp.employeeId}`, { cardNo: '16777216' });
+      assert.equal(badPutHigh.status, 400);
+      assert.match(badPutHigh.body.error, /24 位范围（最大 16777215）/);
+      const badPutFormat = await putJson(`/api/employees/${emp.employeeId}`, { cardNo: '12 34' });
+      assert.equal(badPutFormat.status, 400);
+      assert.match(badPutFormat.body.error, /纯数字/);
+
+      // 历史高卡号员工：仅改其它字段且卡号不变应允许
+      await withTransaction(async (transaction) => {
+        const req = transaction.request();
+        req.input('employeeId', sql.Int, emp.employeeId);
+        await req.query(`UPDATE TEmployee SET CardNo = N'16800000' WHERE EmployeeID = @employeeId`);
+      });
+      const keepLegacy = await putJson(`/api/employees/${emp.employeeId}`, {
+        employeeName: '历史高卡号编辑',
+        cardNo: '16800000'
+      });
+      assert.equal(keepLegacy.status, 200, JSON.stringify(keepLegacy.body));
+      assert.equal(keepLegacy.body.cardNo, '16800000');
+      assert.ok(keepLegacy.body.changedFields.includes('employeeName'));
+      const legacyChangeHigh = await putJson(`/api/employees/${emp.employeeId}`, { cardNo: '16800001' });
+      assert.equal(legacyChangeHigh.status, 400);
+      assert.match(legacyChangeHigh.body.error, /24 位范围（最大 16777215）/);
+
+      // 换卡/绑卡接口始终校验新卡号，16777215 边界可用，空卡号允许
+      const bindHigh = await putJson(`/api/employees/${emp.employeeId}/card`, { cardNo: '16777216' });
+      assert.equal(bindHigh.status, 400);
+      assert.match(bindHigh.body.error, /24 位范围（最大 16777215）/);
+      const bindFormat = await putJson(`/api/employees/${emp.employeeId}/card`, { cardNo: '1234A' });
+      assert.equal(bindFormat.status, 400);
+      assert.match(bindFormat.body.error, /纯数字/);
+      const bindEmpty = await putJson(`/api/employees/${emp.employeeId}/card`, { cardNo: '' });
+      assert.equal(bindEmpty.status, 400);
+      const bindMax = await putJson(`/api/employees/${emp.employeeId}/card`, { cardNo: '16777215' });
+      assert.equal(bindMax.status, 200, JSON.stringify(bindMax.body));
+      assert.equal(bindMax.body.cardNo, '16777215');
+      const clearCard = await putJson(`/api/employees/${emp.employeeId}`, { cardNo: '' });
+      assert.equal(clearCard.status, 200, JSON.stringify(clearCard.body));
+      assert.equal(clearCard.body.cardNo, null);
+      assert.ok(clearCard.body.changedFields.includes('cardNo'));
 
       // 不存在的部门 400
       const badDept = await postJson('/api/employees', { deptId: 2147483000 });
