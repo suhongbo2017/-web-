@@ -23,6 +23,7 @@
   - `DELETE /api/jobs/:id`
   - `POST /api/download/all-cards`
   - `POST /api/download/card`
+  - `POST /api/download/cards`
   - `POST /api/download/update`
 - 常见状态码：`400` 参数/格式/业务校验错误；`404` 记录不存在或未知接口；`405` 非白名单方法；`409` 唯一性冲突、状态冲突、记录已删除、部门/职位仍被引用或已有下发指令正在执行；`500` 数据库/服务器错误（默认返回通用提示，写接口校验类错误返回具体原因）；`502` 门禁软件返回失败/非法应答/等待应答超时；`503` 门禁软件控制接口未启用、应答端口被占用或缺少可用 `TUser` 账号。
 - `GET /api/health` 返回 `writeEndpoints` 当前白名单列表。
@@ -144,6 +145,82 @@
 
 `DownloadCard`：下发指定卡。请求体只接受 `{ "controlId": 整数, "cardNo": "数字串" }`。`controlId=0` 表示全部控制器（发送 `ControlID=0, Target=""`）；`cardNo` 为 1–50 位数字字符串，必须在 `TEmployee` 中存在且 `Deleted=0`，否则 `404`。
 
+### `POST /api/download/cards`（批量下发）
+
+批量 `DownloadCard`：按“每张卡 × 每台控制器”逐条串行发送，返回逐条结果。请求体只接受 `{ "cards": ["卡号1", "卡号2"], "controlIds": [8, 9] }`：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `cards` | 是 | 卡号字符串数组；每项为 1–50 位数字字符串；按输入顺序去重后 1–50 张 |
+| `controlIds` | 是 | 控制器 ID 整数数组；每项为正整数（1–2147483647）；去重后 1–10 台。**必填且非空，不支持空数组、`controlId=0` 或数组中包含 `0` 表示全部控制器**（`400`）；需逐台列出控制器，以便按台返回结果 |
+
+语义与校验（按顺序）：
+
+1. 请求体字段白名单仅 `cards`/`controlIds`；非对象、非数组、空数组、卡号格式非法、`controlIds` 非法/含 `0`、去重后超过 50 张卡或 10 台控制器、携带额外字段（如 `cmd`）均返回 `400`，不查询数据库、不发送 UDP。
+2. 卡号先在 `TEmployee` 校验：必须全部存在且 `Deleted=0`。**任一张不存在/已删除则整批返回 `400`**（`missingCards` 列出缺失卡号），不发送任何指令（不做逐条标记失败）。重复卡号先去重。
+3. 控制器逐台校验存在于 `TControl`；任一不存在返回 `404`（`missingControlIds` 列出缺失 ID），不发送任何指令。
+4. 发送前检测是否启用（未检测到 UDP 监听/应答端口被占用返回 `503`，响应带 `hint`、`port`、`listening`，沿用单条接口的启用提示），不发送任何指令。
+5. 批量下发与单条下发共用同一进程内互斥锁：整批期间持锁（批内严格串行，第一条未应答不会发送第二条），期间其它单条/批量下发返回 `409`（`busy:true`）。
+6. 每条独立调用 `DownloadCard`（JSON 字段 `Cmd`/`ControlID`/`Target`/`UserCode`/`UserID`/`Card`，`Target` 为对应 `TControl.Name`，不使用 `ControlID=0`），每条有独立超时（`control.timeoutMs`，默认 4000ms、不重试）；单条失败（`Result != -1`、非法应答、超时等）只标记该条失败，继续后续条目。
+
+批量执行完成返回 `200`（即使部分或全部条目失败；`ok` 表示 `failureCount === 0`）：
+
+```json
+{
+  "ok": false,
+  "total": 4,
+  "cardCount": 2,
+  "controllerCount": 2,
+  "successCount": 3,
+  "failureCount": 1,
+  "results": [
+    {
+      "cardNo": "3940431393",
+      "employeeName": "李永红",
+      "controlId": 8,
+      "controllerName": "R",
+      "ok": true,
+      "cmd": "DownloadCard",
+      "result": -1,
+      "note": "下发成功（Result=-1）",
+      "message": "下发成功（Result=-1）",
+      "elapsedMs": 18,
+      "reply": { "UID": "", "Cmd": "DownloadCard", "Result": -1 },
+      "rawReply": "{\"UID\":\"\",\"Cmd\":\"DownloadCard\",\"Result\":-1}"
+    },
+    {
+      "cardNo": "3940431393",
+      "employeeName": "李永红",
+      "controlId": 9,
+      "controllerName": "L",
+      "ok": false,
+      "cmd": "DownloadCard",
+      "result": 0,
+      "note": "控制器忙",
+      "message": "门禁软件返回失败（Result=0）",
+      "elapsedMs": 16,
+      "reply": { "UID": "", "Cmd": "DownloadCard", "Result": 0, "Note": "控制器忙" },
+      "rawReply": "{\"UID\":\"\",\"Cmd\":\"DownloadCard\",\"Result\":0,\"Note\":\"控制器忙\"}"
+    }
+  ]
+}
+```
+
+- `results` 顺序固定为外层 `cards`（去重后输入顺序）× 内层 `controlIds`（去重后输入顺序）。
+- 每条结果字段：`cardNo`、`employeeName`（来自 `TEmployee.EmployeeName`，可为 `null`）、`controlId`、`controllerName`、`ok`、`cmd`、`result`（旧软件 `Result`，超时为 `null`）、`note`（优先取旧软件应答的 `Note`/`Message`/`Msg`，缺失时回退 `message`）、`message`（成功/失败说明，失败时含错误原因）、`elapsedMs`、`reply`/`rawReply`（旧软件应答，超时为 `null`）；停用员工条目额外带 `warning`（仍按卡号下发）。
+- 校验/未启用/加锁失败仍返回对应错误码（`400`/`404`/`409`/`503`），响应体 `{ ok:false, error, message, ... }`（例如 `missingCards`、`missingControlIds`、`hint`、`busy`）。
+- 本接口只读 `TEmployee`/`TControl`/`TUser`，不写库；不修改旧软件文件或服务，不向控制器 IP 直连。
+
+示例（测试/联调请使用模拟端口，避免误发真实控制器）：
+
+```bash
+curl -X POST 'http://127.0.0.1:8099/api/download/cards' \
+  -H 'Content-Type: application/json' \
+  -d '{"cards":["3940431393","138477"],"controlIds":[8,9]}'
+```
+
+页面用法：在“门 / 设备”页“批量下发”区输入姓名/工号/卡号搜索，勾选多张卡片（已选以标签显示、可移除、可“全选当前结果”；停用/黑名单标注不可选），勾选控制器（可全选，来自 `TControl`），点击“批量下发”后在二次确认框核对卡片数与控制器名称；完成后显示逐条成功/失败、`Result`、旧软件 `Note`/错误与耗时。
+
 ### `POST /api/download/update`
 
 `Update`：更新指定控制器参数。请求体只接受 `{ "controlId": 整数 }`（正整数，必须存在于 `TControl`；`0` 返回 `400`）。
@@ -167,7 +244,7 @@
 }
 ```
 
-下发失败（`Result != -1` / 非法应答 / 超时）返回 `502`，响应保留 `{ ok:false, cmd, target, result, reply, rawReply, elapsedMs, error, message }`；未启用或应答端口占用返回 `503`，包含 `hint`、`port`、`listening` 与启用步骤；请求体/校验错误 `400`，控制器/卡号不存在 `404`；并发下发进行中返回 `409`（`busy:true`，一次只允许一条指令）。所有下发接口默认 `timeoutMs=4000`、`retries=0`（可配置，不重复下发）。
+下发失败（`Result != -1` / 非法应答 / 超时）返回 `502`，响应保留 `{ ok:false, cmd, target, result, reply, rawReply, elapsedMs, error, message }`；未启用或应答端口占用返回 `503`，包含 `hint`、`port`、`listening` 与启用步骤；请求体/校验错误 `400`，控制器/卡号不存在 `404`；并发下发进行中返回 `409`（`busy:true`，一次只允许一条指令）。所有下发接口默认 `timeoutMs=4000`、`retries=0`（可配置，不重复下发）。批量接口 `POST /api/download/cards` 执行完成返回 `200` 汇总（含逐条失败，`ok` 表示全部成功）；校验/未启用/并发错误沿用上述 `400`/`404`/`409`/`503`。
 
 示例（测试/联调请使用模拟端口，避免误发真实控制器）：
 
@@ -179,6 +256,8 @@ curl -X POST 'http://127.0.0.1:8099/api/download/all-cards' \
   -H 'Content-Type: application/json' -d '{"controlId":8}'
 curl -X POST 'http://127.0.0.1:8099/api/download/card' \
   -H 'Content-Type: application/json' -d '{"controlId":0,"cardNo":"12345678"}'
+curl -X POST 'http://127.0.0.1:8099/api/download/cards' \
+  -H 'Content-Type: application/json' -d '{"cards":["12345678","87654321"],"controlIds":[8,9]}'
 curl -X POST 'http://127.0.0.1:8099/api/download/update' \
   -H 'Content-Type: application/json' -d '{"controlId":8}'
 

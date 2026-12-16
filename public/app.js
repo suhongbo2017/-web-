@@ -14,7 +14,15 @@
     doortimeIncludeDeleted: false,
     controls: [],
     downloadStatus: null,
-    downloadBusy: false
+    downloadBusy: false,
+    downloadBatch: {
+      selectedCards: new Map(),
+      selectedControlIds: new Set(),
+      controllersInitialized: false,
+      searchRows: [],
+      searchTotal: 0,
+      searchSeq: 0
+    }
   };
 
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -737,6 +745,274 @@
     const disabled = !downloadReady();
     $$('[data-dl-cards], [data-dl-update], #download-all-cards-all, #download-update-all, #download-card-submit')
       .forEach((b) => { b.disabled = disabled; });
+    syncBatchButtons();
+  }
+
+  function batchControllers() {
+    const st = state.downloadStatus;
+    return st && Array.isArray(st.controllers) ? st.controllers : [];
+  }
+
+  function isBatchCardSelectable(row) {
+    return !!(row && row.cardNo && row.stateCode === 'active');
+  }
+
+  function syncBatchButtons() {
+    const batch = state.downloadBatch;
+    const submit = $('#download-batch-submit');
+    if (submit) submit.disabled = !downloadReady() || batch.selectedCards.size === 0 || batch.selectedControlIds.size === 0;
+    const cardCount = $('#download-batch-card-count');
+    if (cardCount) cardCount.textContent = String(batch.selectedCards.size);
+    const controlCount = $('#download-batch-control-count');
+    if (controlCount) controlCount.textContent = String(batch.selectedControlIds.size);
+    const clearBtn = $('#download-batch-clear-cards');
+    if (clearBtn) clearBtn.hidden = batch.selectedCards.size === 0;
+    const selectAllBtn = $('#download-batch-select-all-results');
+    if (selectAllBtn) selectAllBtn.disabled = !batch.searchRows.some(isBatchCardSelectable);
+    const master = $('#download-batch-control-all');
+    if (master) {
+      const controllers = batchControllers();
+      const total = controllers.length;
+      const selected = controllers.filter((c) => batch.selectedControlIds.has(Number(c.controlId))).length;
+      master.checked = total > 0 && selected === total;
+      master.indeterminate = selected > 0 && selected < total;
+      master.disabled = total === 0;
+    }
+  }
+
+  function renderBatchControllers(controllers) {
+    const batch = state.downloadBatch;
+    const listEl = $('#download-batch-controllers');
+    if (!listEl) return;
+    const ids = new Set((controllers || []).map((c) => Number(c.controlId)));
+    if (!batch.controllersInitialized) {
+      batch.controllersInitialized = true;
+      for (const id of ids) batch.selectedControlIds.add(id);
+    } else {
+      for (const id of Array.from(batch.selectedControlIds)) {
+        if (!ids.has(id)) batch.selectedControlIds.delete(id);
+      }
+    }
+    if (!controllers || !controllers.length) {
+      listEl.innerHTML = '<span class="meta">TControl 中没有可用控制器</span>';
+      syncBatchButtons();
+      return;
+    }
+    listEl.innerHTML = controllers.map((c) => {
+      const id = Number(c.controlId);
+      return `<label class="checkbox-label batch-controller">
+        <input type="checkbox" data-batch-control="${esc(id)}" ${batch.selectedControlIds.has(id) ? 'checked' : ''}>
+        <span>${esc(c.name || '未命名控制器')} <span class="meta">(#${esc(id)})</span></span>
+        ${c.enable ? '' : '<span class="badge warn">停用</span>'}
+      </label>`;
+    }).join('');
+    syncBatchButtons();
+  }
+
+  function renderBatchTags() {
+    const batch = state.downloadBatch;
+    const el = $('#download-batch-tags');
+    if (!el) return;
+    const cards = Array.from(batch.selectedCards.values());
+    if (!cards.length) {
+      el.innerHTML = '<span class="meta">尚未选择卡片，请先搜索并勾选</span>';
+    } else {
+      el.innerHTML = cards.map((c) => `
+        <span class="batch-tag">
+          <span>${esc(c.employeeName || '未命名')}${c.employeeCode ? ` <span class="meta">${esc(c.employeeCode)}</span>` : ''} · <span class="mono">${esc(c.cardNo)}</span></span>
+          <button type="button" class="batch-tag-remove" data-batch-remove-card="${esc(c.cardNo)}" aria-label="移除卡片 ${esc(c.cardNo)}" title="移除">×</button>
+        </span>`).join('');
+    }
+    syncBatchButtons();
+  }
+
+  function renderBatchSearchResults() {
+    const batch = state.downloadBatch;
+    const el = $('#download-batch-search-results');
+    const metaEl = $('#download-batch-search-meta');
+    if (!el) return;
+    el.hidden = false;
+    if (!batch.searchRows.length) {
+      el.innerHTML = '<div class="meta batch-empty">未找到匹配的持卡人员（仅显示未删除人员；停用/黑名单不可选）</div>';
+    } else {
+      el.innerHTML = batch.searchRows.map((r) => {
+        const selectable = isBatchCardSelectable(r);
+        const checked = batch.selectedCards.has(r.cardNo);
+        return `<label class="batch-result-item${selectable ? '' : ' disabled'}">
+          <input type="checkbox" data-batch-card="${esc(r.cardNo)}" ${checked ? 'checked' : ''} ${selectable ? '' : 'disabled'}>
+          <span class="batch-result-main">
+            <span>${esc(r.employeeName || '未匹配')}</span>
+            <span class="meta">工号 ${esc(r.employeeCode || '—')} · 卡号 <span class="mono">${esc(r.cardNo)}</span>${r.deptName ? ` · ${esc(r.deptName)}` : ''}</span>
+          </span>
+          ${stateBadge(r.stateCode, r.state || r.stateCode || '—')}
+          ${selectable ? '' : '<span class="badge muted">不可选</span>'}
+        </label>`;
+      }).join('');
+    }
+    if (metaEl) {
+      metaEl.textContent = batch.searchRows.length
+        ? `共 ${batch.searchTotal} 条，显示前 ${batch.searchRows.length} 条；仅“正常”状态可勾选`
+        : '';
+    }
+    syncBatchButtons();
+  }
+
+  async function searchBatchCards() {
+    const input = $('#download-batch-search');
+    const q = input ? input.value.trim() : '';
+    const seq = ++state.downloadBatch.searchSeq;
+    clearError();
+    try {
+      const data = await api('/api/cards', { q, pageSize: 20 });
+      if (seq !== state.downloadBatch.searchSeq) return;
+      state.downloadBatch.searchRows = Array.isArray(data.rows) ? data.rows : [];
+      state.downloadBatch.searchTotal = Number(data.total) || state.downloadBatch.searchRows.length;
+      renderBatchSearchResults();
+    } catch (err) {
+      if (seq !== state.downloadBatch.searchSeq) return;
+      state.downloadBatch.searchRows = [];
+      state.downloadBatch.searchTotal = 0;
+      renderBatchSearchResults();
+      showError('搜索人员/卡片失败：' + err.message);
+    }
+  }
+
+  function selectAllBatchSearchResults() {
+    const batch = state.downloadBatch;
+    const selectable = batch.searchRows.filter(isBatchCardSelectable);
+    if (!selectable.length) return;
+    const toAdd = selectable.filter((r) => !batch.selectedCards.has(r.cardNo));
+    if (!toAdd.length) {
+      showNotice('当前搜索结果中的可选卡片已全部选中');
+      return;
+    }
+    if (batch.selectedCards.size + toAdd.length > 50) {
+      showError(`一次最多选择 50 张卡片；当前已选 ${batch.selectedCards.size} 张，当前结果还有 ${toAdd.length} 张可选，请缩小搜索范围`);
+      return;
+    }
+    clearError();
+    for (const r of toAdd) {
+      batch.selectedCards.set(r.cardNo, {
+        cardNo: r.cardNo,
+        employeeName: r.employeeName || null,
+        employeeCode: r.employeeCode || null
+      });
+    }
+    renderBatchTags();
+    renderBatchSearchResults();
+  }
+
+  function syncBatchControllerChecks() {
+    const batch = state.downloadBatch;
+    $$('#download-batch-controllers input[data-batch-control]').forEach((cb) => {
+      cb.checked = batch.selectedControlIds.has(Number(cb.dataset.batchControl));
+    });
+    syncBatchButtons();
+  }
+
+  function renderBatchMessage(kind, text) {
+    const box = $('#download-batch-result');
+    if (!box) return;
+    box.hidden = false;
+    box.className = 'download-result' + (kind === true ? ' dl-ok' : kind === false ? ' dl-bad' : ' dl-wait');
+    box.innerHTML = `<div>${esc(text)}</div>`;
+  }
+
+  function renderBatchOutcome(data) {
+    const box = $('#download-batch-result');
+    if (!box) return;
+    box.hidden = false;
+    const failed = data.failureCount > 0 || data.ok === false;
+    box.className = 'download-result' + (failed ? ' dl-bad' : ' dl-ok');
+    const rows = Array.isArray(data.results) ? data.results : [];
+    const html = [
+      `<div class="batch-summary"><span class="badge ${failed ? 'bad' : 'ok'}">${failed ? '部分/全部失败' : '全部成功'}</span>`,
+      `<span class="meta">共 ${esc(data.total)} 条（${esc(data.cardCount === undefined ? '?' : data.cardCount)} 张卡 × ${esc(data.controllerCount === undefined ? '?' : data.controllerCount)} 台控制器）· 成功 ${esc(data.successCount)} · 失败 ${esc(data.failureCount)}</span></div>`,
+      '<div class="table-wrap"><table class="batch-result-table"><thead><tr>',
+      '<th>#</th><th>卡号</th><th>姓名</th><th>控制器</th><th>结果</th><th>Result</th><th>Note / 错误</th><th>耗时</th>',
+      '</tr></thead><tbody>'
+    ];
+    if (!rows.length) {
+      html.push('<tr><td colspan="8" class="empty">无逐条结果</td></tr>');
+    } else {
+      rows.forEach((r, idx) => {
+        const note = r.note || r.message || '';
+        html.push(`<tr>
+          <td class="num">${idx + 1}</td>
+          <td class="mono">${esc(r.cardNo || '')}</td>
+          <td>${esc(r.employeeName || '—')}</td>
+          <td>${esc(r.controllerName || '未命名')} <span class="meta">(#${esc(r.controlId)})</span></td>
+          <td>${r.ok ? '<span class="badge ok">成功</span>' : '<span class="badge bad">失败</span>'}</td>
+          <td class="mono num">${r.result === null || r.result === undefined ? '—' : esc(r.result)}</td>
+          <td class="wrap">${esc(note)}${r.warning ? `<div class="meta">${esc(r.warning)}</div>` : ''}</td>
+          <td class="num">${esc(r.elapsedMs)}ms</td>
+        </tr>`);
+      });
+    }
+    html.push('</tbody></table></div>');
+    box.innerHTML = html.join('');
+  }
+
+  async function executeBatchDownload() {
+    if (state.downloadBusy) {
+      showError('已有下发指令正在执行，请稍后再试');
+      return;
+    }
+    if (!downloadReady()) {
+      showError('门禁软件控制接口未启用或账号不可用，请先查看上方状态提示');
+      return;
+    }
+    const batch = state.downloadBatch;
+    const selectedCards = Array.from(batch.selectedCards.values());
+    const controllers = batchControllers().filter((c) => batch.selectedControlIds.has(Number(c.controlId)));
+    if (!selectedCards.length) {
+      showError('请先搜索并勾选至少 1 张卡片');
+      return;
+    }
+    if (selectedCards.length > 50) {
+      showError('一次最多下发 50 张卡片');
+      return;
+    }
+    if (!controllers.length) {
+      showError('请至少勾选 1 台控制器');
+      return;
+    }
+    if (controllers.length > 10) {
+      showError('一次最多下发 10 台控制器');
+      return;
+    }
+    const names = controllers.map((c) => `${c.name || '未命名控制器'} (#${c.controlId})`).join('、');
+    const cardPreview = selectedCards.slice(0, 10)
+      .map((c) => `${c.cardNo}${c.employeeName ? `(${c.employeeName})` : ''}`).join('、') +
+      (selectedCards.length > 10 ? ` 等共 ${selectedCards.length} 张` : '');
+    const ok = window.confirm(
+      `确认向实体控制器批量下发卡数据？\n\n` +
+      `命令：DownloadCard（每张卡 × 每台控制器逐条发送，共 ${selectedCards.length * controllers.length} 条）\n` +
+      `卡片数：${selectedCards.length} 张（${cardPreview}）\n` +
+      `控制器（${controllers.length} 台）：${names}\n\n` +
+      '该操作将经旧门禁软件 UDP 接口依次向实体控制器写入卡数据，可能覆盖控制器内既有卡；不包含开门/关门/锁门/报警控制。'
+    );
+    if (!ok) return;
+    state.downloadBusy = true;
+    syncDownloadButtons();
+    clearError();
+    renderBatchMessage(null, '正在批量下发，等待旧软件逐条应答…');
+    try {
+      const data = await apiSend('/api/download/cards', 'POST', {
+        cards: selectedCards.map((c) => c.cardNo),
+        controlIds: controllers.map((c) => Number(c.controlId))
+      });
+      renderBatchOutcome(data);
+      const msg = `批量下发完成：共 ${data.total} 条，成功 ${data.successCount} 条，失败 ${data.failureCount} 条`;
+      if (data.ok) showNotice(msg);
+      else showError(msg);
+    } catch (err) {
+      renderBatchMessage(false, `批量下发失败：${err.message}`);
+      showError(`批量下发失败：${err.message}`);
+    } finally {
+      state.downloadBusy = false;
+      syncDownloadButtons();
+    }
   }
 
   function renderDownloadStatus() {
@@ -773,6 +1049,7 @@
       fillSelect($('#download-card-control'), st.controllers,
         (c) => String(c.controlId),
         (c) => `${c.name || '未命名'} (#${c.controlId})`);
+      renderBatchControllers(st.controllers);
     }
     syncDownloadButtons();
   }
@@ -1305,6 +1582,88 @@
       if (!ok) return;
       executeSingleDownload('/api/download/card', { controlId, cardNo },
         `下发指定卡 ${cardNo} [${controlId === 0 ? '全部控制器' : targetText}]`);
+    });
+    $('#download-batch-search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      searchBatchCards();
+    });
+    $('#download-batch-select-all-results').addEventListener('click', () => {
+      selectAllBatchSearchResults();
+    });
+    $('#download-batch-clear-cards').addEventListener('click', () => {
+      state.downloadBatch.selectedCards.clear();
+      renderBatchTags();
+      renderBatchSearchResults();
+    });
+    $('#download-batch-search-results').addEventListener('change', (e) => {
+      const cb = e.target.closest('input[data-batch-card]');
+      if (!cb) return;
+      const batch = state.downloadBatch;
+      const cardNo = cb.dataset.batchCard;
+      const row = batch.searchRows.find((r) => r.cardNo === cardNo);
+      if (cb.checked) {
+        if (!row || !isBatchCardSelectable(row)) {
+          cb.checked = false;
+          return;
+        }
+        if (batch.selectedCards.size >= 50 && !batch.selectedCards.has(cardNo)) {
+          cb.checked = false;
+          showError('一次最多选择 50 张卡片');
+          return;
+        }
+        batch.selectedCards.set(cardNo, {
+          cardNo,
+          employeeName: row.employeeName || null,
+          employeeCode: row.employeeCode || null
+        });
+      } else {
+        batch.selectedCards.delete(cardNo);
+      }
+      renderBatchTags();
+      renderBatchSearchResults();
+    });
+    $('#download-batch-tags').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-batch-remove-card]');
+      if (!btn) return;
+      state.downloadBatch.selectedCards.delete(btn.dataset.batchRemoveCard);
+      renderBatchTags();
+      renderBatchSearchResults();
+    });
+    $('#download-batch-controllers').addEventListener('change', (e) => {
+      const cb = e.target.closest('input[data-batch-control]');
+      if (!cb) return;
+      const batch = state.downloadBatch;
+      const id = Number(cb.dataset.batchControl);
+      if (cb.checked) {
+        if (batch.selectedControlIds.size >= 10 && !batch.selectedControlIds.has(id)) {
+          cb.checked = false;
+          showError('一次最多选择 10 台控制器');
+          return;
+        }
+        batch.selectedControlIds.add(id);
+      } else {
+        batch.selectedControlIds.delete(id);
+      }
+      syncBatchButtons();
+    });
+    $('#download-batch-control-all').addEventListener('change', (e) => {
+      const batch = state.downloadBatch;
+      const controllers = batchControllers();
+      if (e.target.checked) {
+        if (controllers.length > 10) {
+          batch.selectedControlIds.clear();
+          for (const c of controllers.slice(0, 10)) batch.selectedControlIds.add(Number(c.controlId));
+          showError('一次最多选择 10 台控制器，已选择前 10 台');
+        } else {
+          for (const c of controllers) batch.selectedControlIds.add(Number(c.controlId));
+        }
+      } else {
+        batch.selectedControlIds.clear();
+      }
+      syncBatchControllerChecks();
+    });
+    $('#download-batch-submit').addEventListener('click', () => {
+      executeBatchDownload();
     });
 
     // 门开放时段过滤

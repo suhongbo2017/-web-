@@ -25,6 +25,7 @@ const {
   getDownloadStatus,
   downloadAllCards,
   downloadCard,
+  downloadCards,
   updateController
 } = require('./lib/control-download');
 
@@ -497,6 +498,7 @@ const WRITE_ROUTES = [
   { method: 'DELETE', pattern: /^\/jobs\/\d+$/ },
   { method: 'POST', pattern: /^\/download\/all-cards$/ },
   { method: 'POST', pattern: /^\/download\/card$/ },
+  { method: 'POST', pattern: /^\/download\/cards$/ },
   { method: 'POST', pattern: /^\/download\/update$/ }
 ];
 const WRITE_ENDPOINT_DOCS = [
@@ -515,6 +517,7 @@ const WRITE_ENDPOINT_DOCS = [
   'DELETE /api/jobs/:id',
   'POST /api/download/all-cards',
   'POST /api/download/card',
+  'POST /api/download/cards',
   'POST /api/download/update'
 ];
 
@@ -910,6 +913,14 @@ app.post('/api/download/all-cards', asyncHandler(async (req, res) => {
 app.post('/api/download/card', asyncHandler(async (req, res) => {
   try {
     res.json(await downloadCard(req.body));
+  } catch (err) {
+    if (!sendControlError(res, err)) throw err;
+  }
+}));
+
+app.post('/api/download/cards', asyncHandler(async (req, res) => {
+  try {
+    res.json(await downloadCards(req.body));
   } catch (err) {
     if (!sendControlError(res, err)) throw err;
   }

@@ -43,6 +43,8 @@ if (!fs.existsSync(realConfigPath)) {
   let controller;
   let account;
   let cardNo;
+  let batchControllers;
+  let batchCards;
 
   async function jsonFetch(pathname, options) {
     const res = await fetch(baseUrl + pathname, options);
@@ -123,6 +125,24 @@ if (!fs.existsSync(realConfigPath)) {
     );
     assert.ok(cardRows.length, 'TEmployee 至少应有一个数字卡号');
     cardNo = String(cardRows[0].CardNo);
+
+    batchControllers = status.body.controllers.filter((c) => c.controlId > 0);
+    assert.ok(batchControllers.length >= 2, '需要至少 2 台控制器（R/L）测试多控制器批量下发');
+
+    const batchCardRows = await query(
+      `SELECT TOP 5 EmployeeID, CardNo, EmployeeName FROM TEmployee
+       WHERE CardNo IS NOT NULL AND CardNo <> '' AND Deleted = 0 AND CardNo NOT LIKE '%[^0-9]%'
+       ORDER BY EmployeeID`
+    );
+    const byCardNo = new Map();
+    for (const r of batchCardRows) {
+      const no = String(r.CardNo);
+      if (!byCardNo.has(no)) {
+        byCardNo.set(no, { cardNo: no, employeeName: r.EmployeeName || null });
+      }
+    }
+    batchCards = Array.from(byCardNo.values()).slice(0, 3);
+    assert.ok(batchCards.length >= 2, 'TEmployee 至少应有 2 个数字卡号用于批量测试');
   });
 
   after(async () => {
@@ -226,6 +246,15 @@ if (!fs.existsSync(realConfigPath)) {
     assert.equal(res.body.cmd, 'DownloadCards');
     assert.ok(res.body.error.includes('未启用'));
     assert.ok(res.body.hint && res.body.hint.includes('ServerPort'));
+
+    const batchRes = await postJson('/api/download/cards', {
+      cards: [batchCards[0].cardNo],
+      controlIds: [batchControllers[0].controlId]
+    });
+    assert.equal(batchRes.status, 503);
+    assert.equal(batchRes.body.ok, false);
+    assert.ok(batchRes.body.error.includes('未启用'));
+    assert.ok(batchRes.body.hint && batchRes.body.hint.includes('ServerPort'));
 
     const status = await jsonFetch('/api/download/status');
     assert.equal(status.status, 200);
@@ -349,6 +378,214 @@ if (!fs.existsSync(realConfigPath)) {
     }
   });
 
+  test('POST /api/download/cards 批量成功：多卡 × 多控制器、去重、字段与汇总', async () => {
+    const [c1, c2] = batchControllers;
+    const [k1, k2, k3] = batchCards;
+    await withMock((entry) => ({ UID: '', Cmd: entry.json.Cmd, Result: -1, Note: '已写入' }), async (mock) => {
+      const cardsInput = k3 ? [k1.cardNo, k2.cardNo, k3.cardNo, k1.cardNo] : [k1.cardNo, k2.cardNo, k1.cardNo];
+      const uniqueCards = k3 ? [k1, k2, k3] : [k1, k2];
+      const res = await postJson('/api/download/cards', {
+        cards: cardsInput,
+        controlIds: [c1.controlId, c2.controlId, c1.controlId]
+      });
+      assert.equal(res.status, 200);
+      const body = res.body;
+      assert.equal(body.ok, true);
+      assert.equal(body.total, uniqueCards.length * 2);
+      assert.equal(body.cardCount, uniqueCards.length);
+      assert.equal(body.controllerCount, 2);
+      assert.equal(body.successCount, uniqueCards.length * 2);
+      assert.equal(body.failureCount, 0);
+      assert.equal(body.results.length, uniqueCards.length * 2);
+      assert.equal(mock.received.length, uniqueCards.length * 2);
+
+      const expected = [];
+      for (const card of uniqueCards) {
+        for (const ctrl of [c1, c2]) expected.push({ card, ctrl });
+      }
+      expected.forEach((exp, i) => {
+        const sent = mock.received[i].json;
+        assert.deepEqual(Object.keys(sent).sort(), ['Card', 'Cmd', 'ControlID', 'Target', 'UserCode', 'UserID']);
+        assert.equal(sent.Cmd, 'DownloadCard');
+        assert.equal(sent.Card, exp.card.cardNo);
+        assert.equal(sent.ControlID, exp.ctrl.controlId);
+        assert.equal(sent.Target, exp.ctrl.name);
+        assert.equal(sent.UserCode, account.userCode);
+        assert.equal(sent.UserID, account.userId);
+
+        const r = body.results[i];
+        assert.equal(r.cardNo, exp.card.cardNo);
+        assert.equal(r.employeeName, exp.card.employeeName);
+        assert.equal(r.controlId, exp.ctrl.controlId);
+        assert.equal(r.controllerName, exp.ctrl.name);
+        assert.equal(r.ok, true);
+        assert.equal(r.cmd, 'DownloadCard');
+        assert.equal(r.result, -1);
+        assert.equal(r.note, '已写入');
+        assert.ok(r.message.includes('Result=-1'));
+        assert.equal(typeof r.elapsedMs, 'number');
+      });
+    });
+  });
+
+  test('POST /api/download/cards 成功/失败混合：HTTP 200 汇总、继续逐条下发', async () => {
+    const [c1, c2] = batchControllers;
+    const [k1, k2] = batchCards;
+    await withMock((entry) => {
+      if (entry.json.ControlID === c2.controlId && entry.json.Card === k2.cardNo) {
+        return { UID: '', Cmd: 'DownloadCard', Result: 0, Note: '控制器忙' };
+      }
+      return { UID: '', Cmd: 'DownloadCard', Result: -1 };
+    }, async (mock) => {
+      const res = await postJson('/api/download/cards', {
+        cards: [k1.cardNo, k2.cardNo],
+        controlIds: [c1.controlId, c2.controlId]
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.body.ok, false);
+      assert.equal(res.body.total, 4);
+      assert.equal(res.body.successCount, 3);
+      assert.equal(res.body.failureCount, 1);
+      assert.equal(mock.received.length, 4);
+      const failed = res.body.results.find((r) => r.cardNo === k2.cardNo && r.controlId === c2.controlId);
+      assert.ok(failed);
+      assert.equal(failed.ok, false);
+      assert.equal(failed.result, 0);
+      assert.equal(failed.note, '控制器忙');
+      assert.ok(failed.message.includes('Result=0'));
+      assert.equal(typeof failed.elapsedMs, 'number');
+      assert.equal(res.body.results.filter((r) => r.ok).length, 3);
+    });
+  });
+
+  test('POST /api/download/cards 单条超时记为失败并继续后续条目', async () => {
+    const [c1, c2] = batchControllers;
+    const [k1] = batchCards;
+    await withMock((entry, count) => {
+      if (count === 1) return null;
+      return { UID: '', Cmd: entry.json.Cmd, Result: -1 };
+    }, async (mock) => {
+      const res = await postJson('/api/download/cards', {
+        cards: [k1.cardNo],
+        controlIds: [c1.controlId, c2.controlId]
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.body.ok, false);
+      assert.equal(res.body.total, 2);
+      assert.equal(res.body.successCount, 1);
+      assert.equal(res.body.failureCount, 1);
+      assert.equal(mock.received.length, 2);
+      const first = res.body.results[0];
+      assert.equal(first.ok, false);
+      assert.equal(first.result, null);
+      assert.ok(first.message.includes('超时'));
+      assert.ok(first.elapsedMs >= 700, `elapsedMs=${first.elapsedMs}`);
+      assert.equal(res.body.results[1].ok, true);
+    });
+  });
+
+  test('批量下发与单条共用并发锁：批处理中第二条返回 409，整批串行执行', async () => {
+    const [c1, c2] = batchControllers;
+    const [k1] = batchCards;
+    let firstRinfo = null;
+    let resolveFirst;
+    const firstReceived = new Promise((resolve) => { resolveFirst = resolve; });
+    const mock = await startMock(18005, (entry, count) => {
+      if (count === 1) {
+        firstRinfo = entry.rinfo;
+        resolveFirst();
+        return null;
+      }
+      return { UID: '', Cmd: entry.json.Cmd, Result: -1 };
+    });
+    try {
+      const batchPromise = postJson('/api/download/cards', {
+        cards: [k1.cardNo],
+        controlIds: [c1.controlId, c2.controlId]
+      });
+      await firstReceived;
+      assert.ok(firstRinfo);
+      assert.equal(mock.received.length, 1, '第一条未应答前不应发送第二条');
+
+      const busySingle = await postJson('/api/download/all-cards', { controlId: c1.controlId });
+      assert.equal(busySingle.status, 409);
+      assert.equal(busySingle.body.busy, true);
+      const busyBatch = await postJson('/api/download/cards', { cards: [k1.cardNo], controlIds: [c1.controlId] });
+      assert.equal(busyBatch.status, 409);
+      assert.equal(busyBatch.body.busy, true);
+
+      mock.reply(firstRinfo, { UID: '', Cmd: 'DownloadCard', Result: -1 });
+      const res = await batchPromise;
+      assert.equal(res.status, 200);
+      assert.equal(res.body.total, 2);
+      assert.equal(res.body.successCount, 2);
+      assert.equal(mock.received.length, 2);
+    } finally {
+      await mock.close();
+    }
+  });
+
+  test('POST /api/download/cards 校验：非法/超限参数 400、不存在卡号 400、未知控制器 404、不发 UDP', async () => {
+    const [c1] = batchControllers;
+    const [k1] = batchCards;
+    const goodCards = [k1.cardNo];
+    const badBodies = [
+      {},
+      { cards: goodCards },
+      { controlIds: [c1.controlId] },
+      { cards: [], controlIds: [c1.controlId] },
+      { cards: [k1.cardNo], controlIds: [] },
+      { cards: [k1.cardNo], controlIds: [0] },
+      { cards: [k1.cardNo], controlIds: [c1.controlId, 0] },
+      { cards: '123', controlIds: [c1.controlId] },
+      { cards: ['12ab'], controlIds: [c1.controlId] },
+      { cards: [123], controlIds: [c1.controlId] },
+      { cards: [k1.cardNo], controlIds: '8' },
+      { cards: [k1.cardNo], controlIds: [-1] },
+      { cards: [k1.cardNo], controlIds: [1.5] },
+      { cards: [k1.cardNo], controlIds: [c1.controlId], cmd: 'OpenDoor' },
+      { cards: [k1.cardNo], controlIds: [c1.controlId], controlId: 0 }
+    ];
+    for (const body of badBodies) {
+      const res = await postJson('/api/download/cards', body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal(res.body.ok, false);
+    }
+
+    const tooManyCards = Array.from({ length: 51 }, (_, i) => String(10000000 + i));
+    const r51 = await postJson('/api/download/cards', { cards: tooManyCards, controlIds: [c1.controlId] });
+    assert.equal(r51.status, 400);
+    assert.ok(r51.body.error.includes('50'));
+
+    const tooManyControls = Array.from({ length: 11 }, (_, i) => 1000 + i);
+    const r11 = await postJson('/api/download/cards', { cards: goodCards, controlIds: tooManyControls });
+    assert.equal(r11.status, 400);
+    assert.ok(r11.body.error.includes('10'));
+
+    const badZero = await postJson('/api/download/cards', { cards: goodCards, controlIds: [0] });
+    assert.ok(badZero.body.error.includes('不支持 0'));
+
+    await withMock((entry) => ({ UID: '', Cmd: entry.json.Cmd, Result: -1 }), async (mock) => {
+      const missingCard = '000000000000000001';
+      const rMissing = await postJson('/api/download/cards', {
+        cards: [k1.cardNo, missingCard],
+        controlIds: [c1.controlId]
+      });
+      assert.equal(rMissing.status, 400);
+      assert.deepEqual(rMissing.body.missingCards, [missingCard]);
+      assert.ok(rMissing.body.error.includes('不存在或已删除'));
+
+      const rCtrl = await postJson('/api/download/cards', {
+        cards: goodCards,
+        controlIds: [2147483000]
+      });
+      assert.equal(rCtrl.status, 404);
+      assert.deepEqual(rCtrl.body.missingControlIds, [2147483000]);
+
+      assert.equal(mock.received.length, 0);
+    });
+  });
+
   test('参数校验、404 与 405 白名单（不暴露控制命令）', async () => {
     assert.equal((await postJson('/api/download/all-cards', {})).status, 400);
     assert.equal((await postJson('/api/download/all-cards', { controlId: '8' })).status, 400);
@@ -365,6 +602,9 @@ if (!fs.existsSync(realConfigPath)) {
     assert.equal((await jsonFetch('/api/download/opendoor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 405);
     assert.equal((await jsonFetch('/api/opendoor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 405);
     assert.equal((await jsonFetch('/api/doors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 405);
+    assert.equal((await jsonFetch('/api/download/cards', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 405);
+    assert.equal((await jsonFetch('/api/download/cards', { method: 'DELETE' })).status, 405);
+    assert.equal((await jsonFetch('/api/download/cards/extra', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 405);
     assert.equal((await jsonFetch('/api/download/opendoor')).status, 404);
   });
 

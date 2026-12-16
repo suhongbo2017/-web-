@@ -522,6 +522,39 @@
             <button type="submit" class="btn sm primary" id="download-card-submit" disabled>下发指定卡</button>
           </form>
         </div>
+        <div class="download-batch" id="download-batch">
+          <h3>批量下发（按人/卡搜索多选 + 多控制器）</h3>
+          <form id="download-batch-search-form" class="batch-search-form">
+            <label>搜索姓名 / 工号 / 卡号
+              <input type="search" id="download-batch-search" name="q" maxlength="50" placeholder="输入姓名 / 工号 / 卡号" autocomplete="off">
+            </label>
+            <button type="submit" class="btn sm" id="download-batch-search-btn">搜索</button>
+            <button type="button" class="btn sm" id="download-batch-select-all-results" disabled>全选当前结果</button>
+            <span class="meta" id="download-batch-search-meta"></span>
+          </form>
+          <div class="batch-search-results" id="download-batch-search-results" hidden></div>
+          <div class="batch-row">
+            <div class="batch-col">
+              <div class="batch-head">
+                <span class="meta">已选卡片（<span id="download-batch-card-count">0</span>/50）</span>
+                <button type="button" class="link-btn" id="download-batch-clear-cards" hidden>清空已选</button>
+              </div>
+              <div class="batch-tags" id="download-batch-tags"><span class="meta">尚未选择卡片，请先搜索并勾选</span></div>
+            </div>
+            <div class="batch-col">
+              <div class="batch-head">
+                <span class="meta">目标控制器（<span id="download-batch-control-count">0</span>/10）</span>
+                <label class="checkbox-label"><input type="checkbox" id="download-batch-control-all"> 全选控制器</label>
+              </div>
+              <div class="batch-controllers" id="download-batch-controllers"><span class="meta">正在加载控制器…</span></div>
+            </div>
+          </div>
+          <div class="batch-actions">
+            <button type="button" class="btn sm primary" id="download-batch-submit" disabled>批量下发</button>
+            <span class="meta">按“每张卡 × 每台控制器”逐条发送 DownloadCard（串行、独立结果）；不使用 ControlID=0。</span>
+          </div>
+          <div class="download-result" id="download-batch-result" hidden></div>
+        </div>
         <div class="download-result" id="download-result" hidden></div>
         <p class="note">仅支持 DownloadCards（下发全部卡到指定控制器）、DownloadCard（下发指定卡，ControlID=0 表示全部控制器）、Update（更新指定控制器参数）三种数据命令；不提供开门/关门/锁门/报警等控制。每次操作都会二次确认并写入实体控制器，需先在旧软件 Config.ini 的 [RUNCONFIG] 配置 ServerPort 并重启 AccessMain。</p>
       </div>
