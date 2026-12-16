@@ -5,8 +5,13 @@
     view: 'overview',
     meta: null,
     events: { page: 1, filters: {} },
-    employees: { page: 1, filters: {} },
-    cards: { page: 1, filters: {} }
+    employees: { page: 1, filters: {}, rows: [] },
+    cards: { page: 1, filters: {}, rows: [] },
+    reports: { page: 1, filters: {} },
+    alarms: { page: 1, filters: {} },
+    departments: [],
+    jobs: [],
+    doortimeIncludeDeleted: false
   };
 
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -21,6 +26,14 @@
 
   function fmtNum(n) {
     return Number(n || 0).toLocaleString('zh-CN');
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function localDateStr(d) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   }
 
   function showError(msg) {
@@ -131,37 +144,52 @@
     return '<span class="badge muted">未匹配</span>';
   }
 
+  function fillSelect(sel, items, valueFn, labelFn) {
+    if (!sel) return;
+    const prev = sel.value;
+    while (sel.options.length > 1) sel.remove(1);
+    for (const item of items || []) {
+      const o = document.createElement('option');
+      o.value = valueFn(item);
+      o.textContent = labelFn(item);
+      sel.appendChild(o);
+    }
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+  }
+
   async function loadMeta() {
     try {
       state.meta = await api('/api/meta');
-      const doorSel = $('#filter-door');
-      for (const d of state.meta.doors || []) {
-        const o = document.createElement('option');
-        o.value = String(d.doorId);
-        o.textContent = `${d.name} (#${d.doorId})`;
-        doorSel.appendChild(o);
-      }
-      const typeSel = $('#filter-event-type');
-      for (const t of state.meta.eventTypes || []) {
-        const o = document.createElement('option');
-        o.value = String(t.eventType);
-        o.textContent = `${t.name} (#${t.eventType})`;
-        typeSel.appendChild(o);
-      }
-      const deptSel = $('#filter-dept');
-      const createDeptSel = $('#create-dept');
-      for (const d of state.meta.departments || []) {
-        const o = document.createElement('option');
-        o.value = String(d.deptId);
-        o.textContent = `${d.name} (#${d.deptId})`;
-        deptSel.appendChild(o);
-        if (createDeptSel) {
-          const o2 = document.createElement('option');
-          o2.value = String(d.deptId);
-          o2.textContent = `${d.name} (#${d.deptId})`;
-          createDeptSel.appendChild(o2);
-        }
-      }
+      const meta = state.meta;
+      const doors = meta.doors || [];
+      const eventTypes = meta.eventTypes || [];
+      const departments = meta.departments || [];
+      const jobs = meta.jobs || [];
+      const alarmTypes = meta.alarmTypes || [];
+
+      const doorLabel = (d) => `${d.name} (#${d.doorId})`;
+      const doorVal = (d) => String(d.doorId);
+      fillSelect($('#filter-door'), doors, doorVal, doorLabel);
+      fillSelect($('#report-door'), doors, doorVal, doorLabel);
+      fillSelect($('#alarm-door'), doors, doorVal, doorLabel);
+
+      const typeLabel = (t) => `${t.name} (#${t.eventType})`;
+      const typeVal = (t) => String(t.eventType);
+      fillSelect($('#filter-event-type'), eventTypes, typeVal, typeLabel);
+      fillSelect($('#report-event-type'), eventTypes, typeVal, typeLabel);
+
+      const deptLabel = (d) => `${d.name} (#${d.deptId})`;
+      const deptVal = (d) => String(d.deptId);
+      fillSelect($('#filter-dept'), departments, deptVal, deptLabel);
+      fillSelect($('#create-dept'), departments, deptVal, deptLabel);
+      fillSelect($('#cards-filter-dept'), departments, deptVal, deptLabel);
+      fillSelect($('#edit-dept'), departments, deptVal, deptLabel);
+
+      fillSelect($('#edit-job'), jobs, (j) => String(j.jobId), (j) => `${j.name} (#${j.jobId})`);
+
+      fillSelect($('#alarm-type'), alarmTypes,
+        (a) => String(a.alarmType),
+        (a) => `${a.name} (#${a.alarmType})`);
     } catch (err) {
       showError('加载筛选项失败：' + err.message);
     }
@@ -253,17 +281,10 @@
     });
   }
 
-  async function exportEvents() {
-    const btn = $('#events-export');
-    const note = $('#export-note');
-    const qs = new URLSearchParams();
-    for (const [k, v] of Object.entries(state.events.filters)) {
-      if (v !== '' && v !== null && v !== undefined) qs.set(k, v);
-    }
-    const url = '/api/events.csv' + (qs.toString() ? '?' + qs.toString() : '');
+  async function downloadCsv(url, noteEl, btn, defaultName, idleText) {
     btn.disabled = true;
     btn.textContent = '导出中…';
-    if (note) note.textContent = '';
+    if (noteEl) noteEl.textContent = '';
     try {
       const res = await fetch(url);
       if (!res.ok) {
@@ -280,15 +301,15 @@
       const a = document.createElement('a');
       const objectUrl = URL.createObjectURL(blob);
       a.href = objectUrl;
-      a.download = m ? m[1] : 'events.csv';
+      a.download = m ? m[1] : defaultName;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
       const truncated = res.headers.get('X-Export-Truncated') === 'true';
       const rows = res.headers.get('X-Export-Rows') || '0';
-      if (note) {
-        note.textContent = truncated
+      if (noteEl) {
+        noteEl.textContent = truncated
           ? `已导出 ${fmtNum(rows)} 条（超过上限，结果已截断）`
           : `已导出 ${fmtNum(rows)} 条`;
       }
@@ -296,35 +317,48 @@
       showError('导出失败：' + err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = '导出 CSV';
+      btn.textContent = idleText;
     }
+  }
+
+  function exportEvents() {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(state.events.filters)) {
+      if (v !== '' && v !== null && v !== undefined) qs.set(k, v);
+    }
+    const url = '/api/events.csv' + (qs.toString() ? '?' + qs.toString() : '');
+    return downloadCsv(url, $('#export-note'), $('#events-export'), 'events.csv', '导出 CSV');
   }
 
   // ---------------- 人员 ----------------
   async function loadEmployees() {
     const st = state.employees;
     const data = await api('/api/employees', Object.assign({}, st.filters, { page: st.page }));
+    st.rows = data.rows;
     $('#employees-meta').textContent = `共 ${fmtNum(data.total)} 人`;
     const tbody = $('#employees-body');
     if (!data.rows.length) {
-      tbody.innerHTML = emptyRow(8, '没有符合条件的人员');
+      tbody.innerHTML = emptyRow(9, '没有符合条件的人员');
     } else {
       tbody.innerHTML = data.rows.map((r) => {
-        const delBtn = r.stateCode === 'deleted'
+        const actions = r.stateCode === 'deleted'
           ? '<span class="meta">已删除</span>'
-          : `<button type="button" class="btn danger sm" data-delete-id="${esc(r.employeeId)}" ` +
+          : `<div class="row-actions">` +
+            `<button type="button" class="btn sm" data-edit-id="${esc(r.employeeId)}">编辑</button>` +
+            `<button type="button" class="btn danger sm" data-delete-id="${esc(r.employeeId)}" ` +
             `data-employee-name="${esc(r.employeeName || '')}" data-employee-code="${esc(r.employeeCode || '')}" ` +
-            `data-card-no="${esc(r.cardNo || '')}">删除</button>`;
+            `data-card-no="${esc(r.cardNo || '')}">删除</button></div>`;
         return `
         <tr>
           <td class="mono">${esc(r.employeeCode || '—')}</td>
           <td>${esc(r.employeeName || '—')}</td>
           <td class="mono">${esc(r.cardNo || '—')}</td>
           <td>${esc(r.deptName || '—')}</td>
+          <td>${esc(r.jobName || '—')}</td>
           <td>${stateBadge(r.stateCode, r.state)}</td>
           <td class="mono">${esc(r.regDate || '—')}</td>
           <td class="mono">${esc(r.endDate || '—')}</td>
-          <td>${delBtn}</td>
+          <td>${actions}</td>
         </tr>`;
       }).join('');
     }
@@ -334,14 +368,47 @@
     });
   }
 
+  function updateEmployeeModalState(row) {
+    const statusBtn = $('#employee-toggle-status');
+    const blackBtn = $('#employee-toggle-blacklist');
+    const stateEl = $('#employee-edit-state');
+    statusBtn.textContent = row.empEnable ? '停用' : '启用';
+    blackBtn.textContent = row.blacklisted ? '移出黑名单' : '移入黑名单';
+    stateEl.textContent = `当前：${row.state} · EmpEnable=${row.empEnable ? 1 : 0} · isBlackCard=${row.blacklisted ? 1 : 0}`;
+  }
+
+  function openEmployeeEdit(id) {
+    const row = state.employees.rows.find((r) => String(r.employeeId) === String(id));
+    if (!row) return;
+    const form = $('#employee-edit-form');
+    form.elements.employeeId.value = row.employeeId;
+    form.elements.employeeName.value = row.employeeName || '';
+    form.elements.employeeCode.value = row.employeeCode || '';
+    form.elements.cardNo.value = row.cardNo || '';
+    form.elements.deptId.value = String(row.deptId || 0);
+    form.elements.jobId.value = String(row.jobId || 0);
+    form.elements.sex.value = String(row.sex || 0);
+    form.elements.birthday.value = row.birthday || '';
+    form.elements.endDate.value = row.endDate || '';
+    form.elements.note.value = row.note || '';
+    updateEmployeeModalState(row);
+    $('#employee-edit-title').textContent = `编辑员工 #${row.employeeId}`;
+    $('#employee-edit-modal').hidden = false;
+  }
+
+  function closeEmployeeEdit() {
+    $('#employee-edit-modal').hidden = true;
+  }
+
   // ---------------- 卡片 ----------------
   async function loadCards() {
     const st = state.cards;
     const data = await api('/api/cards', Object.assign({}, st.filters, { page: st.page }));
+    st.rows = data.rows;
     $('#cards-meta').textContent = `共 ${fmtNum(data.total)} 张`;
     const tbody = $('#cards-body');
     if (!data.rows.length) {
-      tbody.innerHTML = emptyRow(6, '没有符合条件的卡片');
+      tbody.innerHTML = emptyRow(7, '没有符合条件的卡片');
     } else {
       tbody.innerHTML = data.rows.map((r) => `
         <tr>
@@ -351,12 +418,296 @@
           <td>${esc(r.deptName || '—')}</td>
           <td>${stateBadge(r.stateCode, r.state)}</td>
           <td class="mono">${esc(r.endDate || '—')}</td>
+          <td><div class="row-actions">
+            <button type="button" class="btn sm" data-card-change-id="${esc(r.employeeId)}">换卡</button>
+            <button type="button" class="btn danger sm" data-card-unbind-id="${esc(r.employeeId)}"
+              data-employee-name="${esc(r.employeeName || '')}" data-card-no="${esc(r.cardNo || '')}">解绑</button>
+          </div></td>
         </tr>`).join('');
     }
     renderPager('cards-pager', data, (p) => {
       st.page = p;
       run(loadCards);
     });
+  }
+
+  function openCardModal(id) {
+    const row = state.cards.rows.find((r) => String(r.employeeId) === String(id));
+    if (!row) return;
+    const form = $('#card-form');
+    form.reset();
+    form.elements.employeeId.value = row.employeeId;
+    $('#card-modal-info').textContent =
+      `员工 #${row.employeeId} · ${row.employeeName || '（无姓名）'} · 工号 ${row.employeeCode || '—'} · 当前卡号 ${row.cardNo || '无'}`;
+    $('#card-modal-title').textContent = row.cardNo ? '换卡' : '绑卡';
+    $('#card-modal').hidden = false;
+    form.elements.cardNo.focus();
+  }
+
+  function closeCardModal() {
+    $('#card-modal').hidden = true;
+  }
+
+  // ---------------- 报表 ----------------
+  function defaultReportRange() {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0);
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+    return {
+      from: `${localDateStr(start)}T00:00:00`,
+      to: `${localDateStr(end)}T23:59:59`
+    };
+  }
+
+  function applyDefaultReportFilters() {
+    const form = $('#reports-form');
+    const range = defaultReportRange();
+    form.elements.from.value = range.from;
+    form.elements.to.value = range.to;
+    form.elements.groupBy.value = 'day';
+    state.reports.filters = { groupBy: 'day', from: range.from, to: range.to };
+  }
+
+  async function loadReports() {
+    const st = state.reports;
+    const data = await api('/api/reports/events', Object.assign({}, st.filters, { page: st.page }));
+    $('#reports-meta').textContent = `${data.groupLabel} · 共 ${fmtNum(data.total)} 组`;
+
+    const head = $('#reports-head');
+    const tbody = $('#reports-body');
+    const cols = data.groupBy === 'day' ? 9 : data.groupBy === 'employee' ? 10 : 9;
+    let headers;
+    if (data.groupBy === 'day') {
+      headers = ['日期', '记录数', '进门', '出门', '其他', '涉及人员数', '涉及门数', '最早时间', '最晚时间'];
+    } else if (data.groupBy === 'employee') {
+      headers = ['人员ID', '姓名', '工号', '记录数', '进门', '出门', '其他', '涉及门数', '最早时间', '最晚时间'];
+    } else {
+      headers = ['门ID', '门名称', '记录数', '进门', '出门', '其他', '涉及人员数', '最早时间', '最晚时间'];
+    }
+    head.innerHTML = `<tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>`;
+
+    if (!data.rows.length) {
+      tbody.innerHTML = emptyRow(cols, '没有符合条件的统计数据');
+    } else {
+      tbody.innerHTML = data.rows.map((r) => {
+        if (data.groupBy === 'day') {
+          return `<tr>
+            <td class="mono">${esc(r.day)}</td>
+            <td class="mono num">${fmtNum(r.total)}</td>
+            <td class="mono num">${fmtNum(r.inCount)}</td>
+            <td class="mono num">${fmtNum(r.outCount)}</td>
+            <td class="mono num">${fmtNum(r.otherCount)}</td>
+            <td class="mono num">${fmtNum(r.employeeCount)}</td>
+            <td class="mono num">${fmtNum(r.doorCount)}</td>
+            <td class="mono">${esc(r.firstTime || '—')}</td>
+            <td class="mono">${esc(r.lastTime || '—')}</td>
+          </tr>`;
+        }
+        if (data.groupBy === 'employee') {
+          return `<tr>
+            <td class="mono num">${esc(r.employeeId)}</td>
+            <td>${esc(r.employeeName || '—')}</td>
+            <td class="mono">${esc(r.employeeCode || '—')}</td>
+            <td class="mono num">${fmtNum(r.total)}</td>
+            <td class="mono num">${fmtNum(r.inCount)}</td>
+            <td class="mono num">${fmtNum(r.outCount)}</td>
+            <td class="mono num">${fmtNum(r.otherCount)}</td>
+            <td class="mono num">${fmtNum(r.doorCount)}</td>
+            <td class="mono">${esc(r.firstTime || '—')}</td>
+            <td class="mono">${esc(r.lastTime || '—')}</td>
+          </tr>`;
+        }
+        return `<tr>
+          <td class="mono num">${esc(r.doorId)}</td>
+          <td>${esc(r.doorName || '—')}</td>
+          <td class="mono num">${fmtNum(r.total)}</td>
+          <td class="mono num">${fmtNum(r.inCount)}</td>
+          <td class="mono num">${fmtNum(r.outCount)}</td>
+          <td class="mono num">${fmtNum(r.otherCount)}</td>
+          <td class="mono num">${fmtNum(r.employeeCount)}</td>
+          <td class="mono">${esc(r.firstTime || '—')}</td>
+          <td class="mono">${esc(r.lastTime || '—')}</td>
+        </tr>`;
+      }).join('');
+    }
+    renderPager('reports-pager', data, (p) => {
+      st.page = p;
+      run(loadReports);
+    });
+  }
+
+  function exportReports() {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(state.reports.filters)) {
+      if (v !== '' && v !== null && v !== undefined) qs.set(k, v);
+    }
+    const url = '/api/reports/events.csv' + (qs.toString() ? '?' + qs.toString() : '');
+    return downloadCsv(url, $('#reports-export-note'), $('#reports-export'), 'reports.csv', '导出 CSV');
+  }
+
+  // ---------------- 报警 ----------------
+  async function loadAlarms() {
+    const st = state.alarms;
+    const data = await api('/api/alarms', Object.assign({}, st.filters, { page: st.page }));
+    $('#alarms-meta').textContent = `共 ${fmtNum(data.total)} 条`;
+    const tbody = $('#alarms-body');
+    if (!data.rows.length) {
+      tbody.innerHTML = emptyRow(8, '没有符合条件的报警记录');
+    } else {
+      tbody.innerHTML = data.rows.map((r) => `
+        <tr>
+          <td class="mono">${esc(r.time || '')}</td>
+          <td class="mono num">${esc(r.eventId)}</td>
+          <td>${esc(r.doorName || '—')}</td>
+          <td>${esc(r.controlName || '—')}</td>
+          <td><span class="badge event">${esc(r.alarmTypeName || r.alarmType)}</span> <span class="meta">#${esc(r.alarmType)}</span></td>
+          <td class="mono path" title="${esc(r.photo || '')}">${esc(r.photo || '—')}</td>
+          <td class="mono">${esc(r.arFormTime || '—')}</td>
+          <td class="wrap">${esc(r.note || '—')}</td>
+        </tr>`).join('');
+    }
+    renderPager('alarms-pager', data, (p) => {
+      st.page = p;
+      run(loadAlarms);
+    });
+  }
+
+  // ---------------- 权限组 ----------------
+  async function loadAccess() {
+    const data = await api('/api/access-groups');
+    $('#access-groups-meta').textContent = `${data.totalGroups} 个权限组 · ${data.totalItems} 条门关联`;
+    $('#access-items-meta').textContent = `${data.totalItems} 条`;
+
+    const groupsBody = $('#access-groups-body');
+    groupsBody.innerHTML = data.groups.length ? data.groups.map((g) => `
+      <tr>
+        <td class="mono num">${esc(g.accessId)}</td>
+        <td>${esc(g.accessName || '—')}</td>
+        <td>${esc(g.note || '—')}</td>
+        <td class="mono">${g.upAccessId === null ? '—' : esc(g.upAccessId)}</td>
+        <td class="mono num">${esc(g.items.length)}</td>
+      </tr>`).join('') : emptyRow(5, '暂无权限组');
+
+    const itemRows = [];
+    for (const g of data.groups) {
+      for (const it of g.items) itemRows.push(Object.assign({ accessId: g.accessId, accessName: g.accessName }, it));
+    }
+    $('#access-items-body').innerHTML = itemRows.length ? itemRows.map((it) => `
+      <tr>
+        <td class="mono num">${esc(it.accessId || '')}</td>
+        <td>${esc(it.accessName || '—')}</td>
+        <td class="mono num">${esc(it.doorId)}</td>
+        <td>${esc(it.doorName || '—')}</td>
+        <td class="mono num">${it.controlId === null || it.controlId === undefined ? '—' : esc(it.controlId)}</td>
+        <td>${esc(it.controlName || '—')}</td>
+        <td class="mono num">${esc(it.doorIndex)}</td>
+        <td class="mono num">${esc(it.tzItem)}</td>
+        <td class="mono num">${esc(it.type)}</td>
+        <td>${it.forgive ? '<span class="badge warn">是</span>' : '<span class="badge muted">否</span>'}</td>
+      </tr>`).join('') : emptyRow(10, '暂无权限组门关联');
+  }
+
+  // ---------------- 门开放时段 / 节假日 ----------------
+  async function loadSchedule() {
+    const [doorTimes, holidays] = await Promise.all([
+      api('/api/door-times', { includeDeleted: state.doortimeIncludeDeleted ? '1' : '' }),
+      api('/api/holidays')
+    ]);
+    $('#doortime-meta').textContent =
+      `共 ${doorTimes.total} 条 · 有效 ${doorTimes.activeCount} · 已删除 ${doorTimes.deletedCount}`;
+    const weekNames = ['一', '二', '三', '四', '五', '六', '日'];
+    const dtBody = $('#doortime-body');
+    if (!doorTimes.rows.length) {
+      dtBody.innerHTML = emptyRow(11, '暂无门开放时段');
+    } else {
+      dtBody.innerHTML = doorTimes.rows.map((r) => {
+        const weeks = r.weeks.map((on, i) => (on ? weekNames[i] : null)).filter(Boolean).join(' ') || '—';
+        return `<tr>
+          <td class="mono num">${esc(r.id)}</td>
+          <td>${esc(r.doorName || '—')}</td>
+          <td>${esc(r.controlName || '—')}</td>
+          <td class="mono num">${esc(r.item)}</td>
+          <td>${esc(r.name || '—')}</td>
+          <td class="mono">${esc(r.frmTime || '—')}</td>
+          <td class="mono">${esc(r.toTime || '—')}</td>
+          <td class="mono">${esc(weeks)}</td>
+          <td>${r.holiday ? '<span class="badge warn">是</span>' : '<span class="badge muted">否</span>'}</td>
+          <td>${r.passBack ? '<span class="badge warn">是</span>' : '<span class="badge muted">否</span>'}</td>
+          <td>${r.deleted ? '<span class="badge muted">已删除</span>' : '<span class="badge ok">有效</span>'}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    $('#holidays-meta').textContent = `共 ${holidays.total} 条`;
+    const hBody = $('#holidays-body');
+    hBody.innerHTML = holidays.rows.length ? holidays.rows.map((h) => `
+      <tr>
+        <td class="mono num">${esc(h.holidayId)}</td>
+        <td>${esc(h.name || '—')}</td>
+        <td class="mono">${esc(h.frmTime || '—')}</td>
+        <td class="mono">${esc(h.toTime || '—')}</td>
+        <td class="mono num">${esc(h.group)}</td>
+        <td>${h.enableKq ? '<span class="badge ok">是</span>' : '<span class="badge muted">否</span>'}</td>
+        <td>${h.enableAc ? '<span class="badge ok">是</span>' : '<span class="badge muted">否</span>'}</td>
+        <td class="wrap">${esc(h.note || '—')}</td>
+      </tr>`).join('') : emptyRow(8, '暂无节假日记录（THoliday 当前 0 行）');
+  }
+
+  // ---------------- 部门 / 职位维护 ----------------
+  async function loadDict() {
+    const [depts, jobs] = await Promise.all([api('/api/departments'), api('/api/jobs')]);
+    state.departments = depts.rows;
+    state.jobs = jobs.rows;
+
+    $('#departments-meta').textContent = `共 ${fmtNum(depts.total)} 个部门`;
+    $('#departments-body').innerHTML = depts.rows.length ? depts.rows.map((r) => `
+      <tr>
+        <td class="mono num">${esc(r.deptId)}</td>
+        <td>${esc(r.deptName || '—')}</td>
+        <td class="mono">${esc(r.deptCode || '—')}</td>
+        <td>${esc(r.note || '—')}</td>
+        <td class="mono num" title="含已删除共 ${esc(r.employeeCount)} 人">${fmtNum(r.activeEmployeeCount)}${r.employeeCount !== r.activeEmployeeCount ? `（总 ${fmtNum(r.employeeCount)}）` : ''}</td>
+        <td><div class="row-actions">
+          <button type="button" class="btn sm" data-dept-edit-id="${esc(r.deptId)}">编辑</button>
+          <button type="button" class="btn danger sm" data-dept-delete-id="${esc(r.deptId)}" data-dept-name="${esc(r.deptName || '')}">删除</button>
+        </div></td>
+      </tr>`).join('') : emptyRow(6, '暂无部门');
+
+    $('#jobs-meta').textContent = `共 ${fmtNum(jobs.total)} 个职位`;
+    $('#jobs-body').innerHTML = jobs.rows.length ? jobs.rows.map((r) => `
+      <tr>
+        <td class="mono num">${esc(r.jobId)}</td>
+        <td>${esc(r.jobName || '—')}</td>
+        <td class="mono">${esc(r.jobCode || '—')}</td>
+        <td>${esc(r.note || '—')}</td>
+        <td class="mono num" title="含已删除共 ${esc(r.employeeCount)} 人">${fmtNum(r.activeEmployeeCount)}${r.employeeCount !== r.activeEmployeeCount ? `（总 ${fmtNum(r.employeeCount)}）` : ''}</td>
+        <td><div class="row-actions">
+          <button type="button" class="btn sm" data-job-edit-id="${esc(r.jobId)}">编辑</button>
+          <button type="button" class="btn danger sm" data-job-delete-id="${esc(r.jobId)}" data-job-name="${esc(r.jobName || '')}">删除</button>
+        </div></td>
+      </tr>`).join('') : emptyRow(6, '暂无职位');
+  }
+
+  function openDeptEdit(id) {
+    const row = state.departments.find((r) => String(r.deptId) === String(id));
+    if (!row) return;
+    const form = $('#dept-edit-form');
+    form.elements.deptId.value = row.deptId;
+    form.elements.deptName.value = row.deptName || '';
+    form.elements.deptCode.value = row.deptCode || '';
+    form.elements.note.value = row.note || '';
+    $('#dept-edit-modal').hidden = false;
+  }
+
+  function openJobEdit(id) {
+    const row = state.jobs.find((r) => String(r.jobId) === String(id));
+    if (!row) return;
+    const form = $('#job-edit-form');
+    form.elements.jobId.value = row.jobId;
+    form.elements.jobName.value = row.jobName || '';
+    form.elements.jobCode.value = row.jobCode || '';
+    form.elements.note.value = row.note || '';
+    $('#job-edit-modal').hidden = false;
   }
 
   // ---------------- 门 / 设备 ----------------
@@ -373,8 +724,9 @@
         <td class="mono">${esc(d.ip || '—')}${d.port !== null && d.port !== undefined ? ':' + esc(d.port) : ''}</td>
         <td>${d.doorEnable ? '<span class="badge ok">启用</span>' : '<span class="badge muted">停用</span>'}</td>
         <td>${d.online ? '<span class="badge ok">在线</span>' : '<span class="badge bad">离线</span>'}</td>
+        <td>${d.passBack ? '<span class="badge warn">是</span>' : '<span class="badge muted">否</span>'}</td>
         <td class="mono">${esc(d.lastUpdate || '—')}</td>
-      </tr>`).join('') : emptyRow(7, '暂无门记录');
+      </tr>`).join('') : emptyRow(8, '暂无门记录');
 
     const controlsBody = $('#controls-body');
     controlsBody.innerHTML = data.controls.length ? data.controls.map((c) => `
@@ -396,6 +748,11 @@
     events: loadEvents,
     employees: loadEmployees,
     cards: loadCards,
+    reports: loadReports,
+    alarms: loadAlarms,
+    access: loadAccess,
+    schedule: loadSchedule,
+    dict: loadDict,
     doors: loadDoors
   };
 
@@ -407,7 +764,7 @@
     run(loaders[view]);
   }
 
-  function wireFilterForm(formId, stateKey, resetId) {
+  function wireFilterForm(formId, stateKey, resetId, onReset) {
     const form = document.getElementById(formId);
     form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -421,6 +778,7 @@
         form.reset();
         state[stateKey].filters = {};
         state[stateKey].page = 1;
+        if (onReset) onReset();
         run(loaders[stateKey]);
       });
     }
@@ -433,13 +791,17 @@
     wireFilterForm('events-form', 'events', 'events-reset');
     wireFilterForm('employees-form', 'employees', 'employees-reset');
     wireFilterForm('cards-form', 'cards', 'cards-reset');
+    wireFilterForm('alarms-form', 'alarms', 'alarms-reset');
+    wireFilterForm('reports-form', 'reports', 'reports-reset', applyDefaultReportFilters);
 
     $('#events-export').addEventListener('click', () => run(exportEvents));
     $('#events-reset').addEventListener('click', () => {
       const note = $('#export-note');
       if (note) note.textContent = '';
     });
+    $('#reports-export').addEventListener('click', () => run(exportReports));
 
+    // 人员新增
     const createPanel = $('#employee-create-panel');
     const createForm = $('#employee-create-form');
     $('#employee-create-toggle').addEventListener('click', () => {
@@ -479,7 +841,13 @@
       });
     });
 
+    // 人员行操作：编辑 / 删除
     $('#employees-body').addEventListener('click', (e) => {
+      const editBtn = e.target.closest('button[data-edit-id]');
+      if (editBtn) {
+        openEmployeeEdit(editBtn.dataset.editId);
+        return;
+      }
       const btn = e.target.closest('button[data-delete-id]');
       if (!btn) return;
       const id = btn.dataset.deleteId;
@@ -503,6 +871,227 @@
       });
     });
 
+    // 人员编辑弹窗
+    const editForm = $('#employee-edit-form');
+    const editModal = $('#employee-edit-modal');
+    $('#employee-edit-close').addEventListener('click', closeEmployeeEdit);
+    $('#employee-edit-cancel').addEventListener('click', closeEmployeeEdit);
+    editModal.addEventListener('click', (e) => {
+      if (e.target === editModal) closeEmployeeEdit();
+    });
+    editForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      doAction('保存失败', async () => {
+        const id = editForm.elements.employeeId.value;
+        const body = {
+          employeeName: editForm.elements.employeeName.value.trim(),
+          employeeCode: editForm.elements.employeeCode.value.trim(),
+          cardNo: editForm.elements.cardNo.value.trim(),
+          deptId: Number(editForm.elements.deptId.value || 0),
+          jobId: Number(editForm.elements.jobId.value || 0),
+          sex: Number(editForm.elements.sex.value || 0),
+          birthday: editForm.elements.birthday.value.trim() || null,
+          endDate: editForm.elements.endDate.value.trim(),
+          note: editForm.elements.note.value.trim()
+        };
+        const btn = $('#employee-edit-submit');
+        btn.disabled = true;
+        try {
+          const data = await apiSend('/api/employees/' + encodeURIComponent(id), 'PUT', body);
+          showNotice((data.message || `已更新员工 #${id}`) + (data.changed ? `；${data.log || ''}` : '；未检测到变化'));
+          closeEmployeeEdit();
+          await loadEmployees();
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+    $('#employee-toggle-status').addEventListener('click', () => {
+      const row = state.employees.rows.find((r) => String(r.employeeId) === String(editForm.elements.employeeId.value));
+      if (!row) return;
+      const target = !row.empEnable;
+      doAction(target ? '启用失败' : '停用失败', async () => {
+        const data = await apiSend(`/api/employees/${encodeURIComponent(row.employeeId)}/status`, 'POST', { enabled: target });
+        showNotice(data.message || '状态已更新');
+        closeEmployeeEdit();
+        await loadEmployees();
+      });
+    });
+    $('#employee-toggle-blacklist').addEventListener('click', () => {
+      const row = state.employees.rows.find((r) => String(r.employeeId) === String(editForm.elements.employeeId.value));
+      if (!row) return;
+      const target = !row.blacklisted;
+      doAction(target ? '移入黑名单失败' : '移出黑名单失败', async () => {
+        const data = await apiSend(`/api/employees/${encodeURIComponent(row.employeeId)}/blacklist`, 'POST', { blacklisted: target });
+        showNotice(data.message || '黑名单状态已更新');
+        closeEmployeeEdit();
+        await loadEmployees();
+      });
+    });
+
+    // 卡片操作
+    $('#cards-body').addEventListener('click', (e) => {
+      const changeBtn = e.target.closest('button[data-card-change-id]');
+      if (changeBtn) {
+        openCardModal(changeBtn.dataset.cardChangeId);
+        return;
+      }
+      const unbindBtn = e.target.closest('button[data-card-unbind-id]');
+      if (!unbindBtn) return;
+      const id = unbindBtn.dataset.cardUnbindId;
+      const name = unbindBtn.dataset.employeeName || '（空）';
+      const card = unbindBtn.dataset.cardNo || '';
+      const ok = window.confirm(`确认解绑员工 #${id}（${name}）的卡片 ${card}？\n\n将清空 TEmployee.CardNo 并写入 TLog，不会修改门禁设备。`);
+      if (!ok) return;
+      doAction('解绑失败', async () => {
+        unbindBtn.disabled = true;
+        try {
+          const data = await apiSend(`/api/employees/${encodeURIComponent(id)}/card`, 'DELETE');
+          showNotice(data.message || '已解绑卡片');
+          await loadCards();
+        } finally {
+          unbindBtn.disabled = false;
+        }
+      });
+    });
+
+    const cardForm = $('#card-form');
+    const cardModal = $('#card-modal');
+    $('#card-modal-close').addEventListener('click', closeCardModal);
+    $('#card-cancel').addEventListener('click', closeCardModal);
+    cardModal.addEventListener('click', (e) => {
+      if (e.target === cardModal) closeCardModal();
+    });
+    cardForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      doAction('换卡失败', async () => {
+        const id = cardForm.elements.employeeId.value;
+        const btn = $('#card-submit');
+        btn.disabled = true;
+        try {
+          const data = await apiSend(`/api/employees/${encodeURIComponent(id)}/card`, 'PUT', {
+            cardNo: cardForm.elements.cardNo.value.trim()
+          });
+          showNotice(data.message || '卡片已更新');
+          closeCardModal();
+          await loadCards();
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // 门开放时段过滤
+    $('#doortime-include-deleted').addEventListener('change', (e) => {
+      state.doortimeIncludeDeleted = !!e.target.checked;
+      run(loadSchedule);
+    });
+
+    // 部门新增 / 编辑 / 删除
+    const deptCreateForm = $('#dept-create-form');
+    deptCreateForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      doAction('新增部门失败', async () => {
+        const data = await apiSend('/api/departments', 'POST', readForm(deptCreateForm));
+        showNotice((data.message || '已新增部门') + `；${data.log || ''}`);
+        deptCreateForm.reset();
+        await loadMeta();
+        await loadDict();
+      });
+    });
+    $('#departments-body').addEventListener('click', (e) => {
+      const editBtn = e.target.closest('button[data-dept-edit-id]');
+      if (editBtn) {
+        openDeptEdit(editBtn.dataset.deptEditId);
+        return;
+      }
+      const delBtn = e.target.closest('button[data-dept-delete-id]');
+      if (!delBtn) return;
+      const id = delBtn.dataset.deptDeleteId;
+      const name = delBtn.dataset.deptName || '';
+      if (!window.confirm(`确认删除部门 #${id}（${name}）？\n\n仅当未被员工/用户部门范围引用时允许物理删除（TDeptA 无软删除列），并写入 TLog。`)) return;
+      doAction('删除部门失败', async () => {
+        const data = await apiSend('/api/departments/' + encodeURIComponent(id), 'DELETE');
+        showNotice((data.message || '已删除部门') + `；${data.log || ''}`);
+        await loadMeta();
+        await loadDict();
+      });
+    });
+    const deptEditForm = $('#dept-edit-form');
+    const deptModal = $('#dept-edit-modal');
+    $('#dept-edit-close').addEventListener('click', () => { deptModal.hidden = true; });
+    $('#dept-edit-cancel').addEventListener('click', () => { deptModal.hidden = true; });
+    deptModal.addEventListener('click', (e) => { if (e.target === deptModal) deptModal.hidden = true; });
+    deptEditForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      doAction('修改部门失败', async () => {
+        const id = deptEditForm.elements.deptId.value;
+        const body = {
+          deptName: deptEditForm.elements.deptName.value.trim(),
+          deptCode: deptEditForm.elements.deptCode.value.trim(),
+          note: deptEditForm.elements.note.value.trim()
+        };
+        const data = await apiSend('/api/departments/' + encodeURIComponent(id), 'PUT', body);
+        showNotice((data.message || '已更新部门') + (data.changed ? `；${data.log || ''}` : '；未检测到变化'));
+        deptModal.hidden = true;
+        await loadMeta();
+        await loadDict();
+      });
+    });
+
+    // 职位新增 / 编辑 / 删除
+    const jobCreateForm = $('#job-create-form');
+    jobCreateForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      doAction('新增职位失败', async () => {
+        const data = await apiSend('/api/jobs', 'POST', readForm(jobCreateForm));
+        showNotice((data.message || '已新增职位') + `；${data.log || ''}`);
+        jobCreateForm.reset();
+        await loadMeta();
+        await loadDict();
+      });
+    });
+    $('#jobs-body').addEventListener('click', (e) => {
+      const editBtn = e.target.closest('button[data-job-edit-id]');
+      if (editBtn) {
+        openJobEdit(editBtn.dataset.jobEditId);
+        return;
+      }
+      const delBtn = e.target.closest('button[data-job-delete-id]');
+      if (!delBtn) return;
+      const id = delBtn.dataset.jobDeleteId;
+      const name = delBtn.dataset.jobName || '';
+      if (!window.confirm(`确认删除职位 #${id}（${name}）？\n\n仅当未被员工引用时允许物理删除（TJob 无软删除列），并写入 TLog。`)) return;
+      doAction('删除职位失败', async () => {
+        const data = await apiSend('/api/jobs/' + encodeURIComponent(id), 'DELETE');
+        showNotice((data.message || '已删除职位') + `；${data.log || ''}`);
+        await loadMeta();
+        await loadDict();
+      });
+    });
+    const jobEditForm = $('#job-edit-form');
+    const jobModal = $('#job-edit-modal');
+    $('#job-edit-close').addEventListener('click', () => { jobModal.hidden = true; });
+    $('#job-edit-cancel').addEventListener('click', () => { jobModal.hidden = true; });
+    jobModal.addEventListener('click', (e) => { if (e.target === jobModal) jobModal.hidden = true; });
+    jobEditForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      doAction('修改职位失败', async () => {
+        const id = jobEditForm.elements.jobId.value;
+        const body = {
+          jobName: jobEditForm.elements.jobName.value.trim(),
+          jobCode: jobEditForm.elements.jobCode.value.trim(),
+          note: jobEditForm.elements.note.value.trim()
+        };
+        const data = await apiSend('/api/jobs/' + encodeURIComponent(id), 'PUT', body);
+        showNotice((data.message || '已更新职位') + (data.changed ? `；${data.log || ''}` : '；未检测到变化'));
+        jobModal.hidden = true;
+        await loadMeta();
+        await loadDict();
+      });
+    });
+
+    applyDefaultReportFilters();
     loadMeta().then(() => run(loadOverview));
   });
 })();

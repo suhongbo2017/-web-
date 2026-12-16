@@ -25,19 +25,20 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 | 表名 | 行数（抽样） | 用途 | 确定/推断 |
 | --- | ---: | --- | --- |
 | `TEvent` | 约 603,400（持续增长） | 进出/刷卡事件流水（本应用“进出记录”数据源） | 【确定】 |
-| `TLog` | 72,952 | 软件操作日志（登录、配置变更等） | 【推断】 |
-| `TAlarm` | 51,404 | 报警事件记录 | 【推断】 |
-| `TEmployee` | 890 | 人员档案 + 卡号（本应用“人员”“卡片”数据源） | 【确定】 |
+| `TLog` | 72,952（v3 测试后 73,157） | 软件操作日志（登录、配置变更、人员变更等） | 【确定】 |
+| `TAlarm` | 51,404 | 报警事件记录（`EventType` 类型 59“出门按钮打开”） | 【确定】 |
+| `TEmployee` | 890（v2 软删空行后 891） | 人员档案 + 卡号（本应用“人员”“卡片”数据源） | 【确定】 |
 | `TEventType` | 110 | 事件类型字典（`EventID` → 中文名称） | 【确定】 |
-| `TDoorTime` | 32 | 门开放时段/时区规则 | 【推断】 |
+| `TDoorTime` | 32（有效 2，Deleted=1 30） | 门开放时段/时区规则 | 【确定】字段 / 【推断】`Holiday` 语义 |
 | `ESDMode` | 12 | 防静电鞋/ESD 模式字典 | 【推断】 |
-| `TDeptA` | 8 | 部门字典 | 【确定】 |
+| `TDeptA` | 8 | 部门字典（无软删除列） | 【确定】 |
 | `TKQTimeField` | 7 | 考勤时间段定义 | 【推断】 |
-| `TAccessItems` | 6 | 权限组与门/控制器的关联项 | 【推断】 |
+| `TAccessItems` | 6 | 权限组与门/控制器的关联项 | 【确定】字段 / 【推断】下发关系 |
 | `TACCESS` | 4 | 权限组（`ACCESSID`、名称） | 【确定】 |
 | `TControl` | 2 | 门禁控制器/设备（IP、端口、序列号、在线标志） | 【确定】 |
 | `TDoor` | 2 | 门定义（名称、所属控制器、启用/可见等） | 【确定】 |
-| `TJob` | 2 | 岗位/工种字典 | 【推断】 |
+| `TJob` | 2 | 职位/工种字典（无软删除列） | 【确定】 |
+| `THoliday` | 0 | 节假日定义（表存在，8 列） | 【确定】 |
 | `TVersion` | 2 | 软件版本记录 | 【推断】 |
 | `TUser` | 1 | 软件登录账号（含 `UserPassWord` 字段） | 【确定】 |
 | `TMap` | 1 | 地图配置 | 【确定】 |
@@ -45,7 +46,7 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 
 ### 2.2 空表（0 行，共约 80 张，与本应用无关）
 
-包括：`TEmpDeleted`、`TDoorStatus`、`TArea`、`TEmpAccess`、`TFingerprint`、`TVisitor`、`TVisitorAcs`、`ACSBlacklist`、`Blcklist`、`TWMCard`、`TWEvent`、`TWEventDetail`、`TMXCardMast`、`TPayInfo`、`TPayMonth`、`TPaySystem`、`TVideo`、`TWebLog`、`RecordUpdateLog`、`AcsInOut1`、`AcsInOutRecord1`、`SHWorker`、`QW*` 系列等。经 `INFORMATION_SCHEMA.COLUMNS` 检查，除 `TEmployee` 外含 `CardNo` 的表（`Blcklist`、`TEmpDeleted`、`TVisitor`、`TWMCard` 等）均为空，因此**当前没有独立的有效卡表**。
+包括：`TEmpDeleted`、`TDoorStatus`、`TArea`、`TEmpAccess`、`TFingerprint`、`TVisitor`、`TVisitorAcs`、`ACSBlacklist`、`Blcklist`、`TWMCard`、`TWEvent`、`TWEventDetail`、`TMXCardMast`、`TPayInfo`、`TPayMonth`、`TPaySystem`、`TVideo`、`TWebLog`、`RecordUpdateLog`、`AcsInOut1`、`AcsInOutRecord1`、`SHWorker`、`QW*` 系列等，以及 `THoliday`（存在但 0 行）、`TACCESSDetail`（存在但 0 行）。经 `INFORMATION_SCHEMA.COLUMNS` 检查，除 `TEmployee` 外含 `CardNo` 的表（`Blcklist`、`TEmpDeleted`、`TVisitor`、`TWMCard` 等）均为空，因此**当前没有独立的有效卡表**。`TEmployeeBlack` 表不存在；`Blcklist` 含 56 列（近似 `TEmployee` 副本 + `BlcklistTime`）但 0 行，无业务视图/过程引用。
 
 ### 2.3 视图
 
@@ -103,7 +104,7 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 | `CardNo` | nvarchar(50) | 卡号；非空卡号 875 个且无重复（一人一卡） | 【确定】 |
 | `pin` | nvarchar(10) | 密码/PIN（样本 `"0"` 或空） | 【推断】 |
 | `EmpEnable` | bit | 是否启用；停用为 0 | 【确定】 |
-| `Sex` | bit | 性别（取值语义未验证） | 【推断】 |
+| `Sex` | bit | 性别：`0`=男，`1`=女（与旧软件 `TLog` `Event=Employee` 的 `Sex: 男/女` 文本按工号对照验证） | 【确定】 |
 | `Birthday` | datetime | 生日 | 【确定】 |
 | `PersonCode` | nvarchar(50) | 身份证号/人员编码（样本为空） | 【推断】 |
 | `JobID` | int | 岗位，关联 `TJob`（样本多为 0） | 【推断】 |
@@ -116,7 +117,7 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 | `Deleted` | bit | 是否已删除 | 【确定】 |
 | `Leave` / `LeaveDate` | bit / datetime | 离开/请假标志与时间（参与考勤） | 【推断】 |
 | `Status` | int | 状态值（样本为 `1` 或 NULL，具体语义未验证） | 【推断】 |
-| `isBlackCard` | bit | 是否黑名单卡（样本均为 false） | 【确定】 |
+| `isBlackCard` | bit | 是否黑名单（真实黑名单来源：旧视图 `VEmployee` 直接返回该字段，`Blcklist` 空表无引用；样本均为 false） | 【确定】 |
 | `MaxCardTimes` / `CardTimesNow` | int | 卡最大使用次数/当前次数 | 【推断】 |
 | `Note1`–`Note5` | nvarchar(50) | 备注（样本为空） | 【确定】 |
 | `Remark1`–`Remark12` | varchar(50) | 扩展备注 | 【推断】 |
@@ -156,6 +157,20 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 - 本应用写 `TLog` 操作人固定 `UserCode='admin'`、`Computer=''`、`Result=1`，`msg` 截断至 200 字符，格式与旧软件一致；不写入 `TEmpDeleted`。
 
 **新增字段填充（本应用）**：`EmployeeCode`、`EmployeeName`、`CardNo`（空为 `''`）、`pin=''`、`EmpEnable=1`、`Sex=0`、`Birthday=RegDate`、`JobID=0`、`DeptID`（默认 0）、`RegDate`（默认当天 00:00）、`EndDate`（默认 `RegDate+10年-3天 23:59:59`）、`ACCESSID=1`、`Deleted=0`、`[Leave]=0`、`BeKQ=1`、`MapVisible=1`、`ShowCardNo=1`、`Note1`、`Status=NULL`、`isBlackCard=0`、`EmpID=NULL`（触发器生成 GUID）、`isVisitor=0`、`EmpStrategyID=0`、`TimeStamp=GETDATE()`。
+
+### 3.2.2 `TEmployee` 编辑/停用/黑名单/卡片语义（v3，2026-12-16 只读查证 + 备份后验证）
+
+- **编辑资料**（`PUT /api/employees/:id`）：可改 `EmployeeName`、`EmployeeCode`、`CardNo`、`DeptID`、`JobID`、`Sex`、`Birthday`、`EndDate`、`Note1`，刷新 `TimeStamp`；不改 `ACCESSID`/`Pin`/`Password`/照片等未确认字段。工号/卡号在事务内查重（排除本人；仅当字段实际变化时校验，避免阻塞库内已有 3 个历史重复工号行的其他字段编辑），重复返回 409。`TDeptA`/`TJob` 引用不存在返回 400。仅日期变化时 `Birthday` 存 `00:00:00`、`EndDate` 存 `23:59:59`；若只改其他字段则保留原日期时间部分。写 `TLog` `Event='编辑人员资料'`，格式与旧软件一致（`工号: 旧 -> 新`、`姓名: 旧 -> 新`、`卡号: 旧 -> 新`、`Sex: 男 -> 女`、`Birthday/EndDate/部门/职位/备注`，超过 200 字符截断）。
+- **停用/启用**：对应 `EmpEnable`。旧软件日志 `Event='注销'`（`取消注销: True -> False`）表示从启用变为停用；`Event='取消注销'`（`False -> True`）表示恢复启用（样本 `EmployeeID=469 周红`、`10571 刘志琼`、`10011 朱小马`）。本应用 `POST /api/employees/:id/status` 写相同事件与文本。
+- **黑名单**：`TEmployee.isBlackCard=1` 为移入、`0` 为移出。查证依据：`TEmployee` 有 `isBlackCard` 列且默认 0；`VEmployee` 直接输出 `TEmployee.isBlackCard`；`Blcklist` 全表 0 行、无视图/过程引用；`TEmployeeBlack` 表不存在；旧软件表单 `Column/TFrmEmployeeBlack.json` 存在但无对应日志样本。因此本应用以 `TEmployee.isBlackCard` 为唯一读写来源，写 `TLog` `Event='黑名单'`（消息 `黑名单: False -> True`）。
+- **卡片绑定/换卡/解绑**：即修改/清空 `TEmployee.CardNo`。`CardNo` 无数据库唯一约束，应用在事务内查重（排除本人，空卡号不参与查重），重复 409；写 `TLog` `Event='编辑人员资料'`（`卡号: 旧 -> 新`）。
+- **软删除补充**：v3 起软删除同时置 `isBlackCard=0`，并在 `TLog Event='Employee'` 中按 `Sex` 真实映射输出“男/女”（修正 v2 日志映射反向问题）。其余软删除字段与 v2 一致。
+
+### 3.2.3 `TDeptA` / `TJob` 维护语义（v3）
+
+- `TDeptA`（DeptID IDENTITY）：6 列，8 行。无 `Deleted` 列、无触发器。维护接口支持新增（`UpDeptID=NULL`、`DeptLevel=NULL`，`Deptcode`/`DeptName`/`DeptNote`，重名 409）、改名/编码/备注、删除。删除前检查 `TEmployee.DeptID` 与 `TUserDept.DeptID` 引用，存在引用返回 409；未引用时物理删除并写 `TLog Event='部门'`。**不伪造软删除列**。
+- `TJob`（JobID IDENTITY）：4 列（`JobID`/`JobCode`/`JobName`/`JobNote`），2 行（1 员工、2 zhaoke），`TEmployee.JobID` 全部为 0。维护逻辑同部门：新增/改名/备注，`TEmployee.JobID` 引用检查通过后物理删除并写 `TLog Event='职位'`。
+- 两表新增会消耗 IDENTITY 值（测试新增再删除后 `IDENT_CURRENT` 前进，行数恢复原值）。
 
 ### 3.3 `TEventType`（事件类型字典，16 列）
 
@@ -205,10 +220,11 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 ### 3.7 其他关联表
 
 - `TACCESS`（4 行）：`ACCESSID`、`AccessName`、`ACCESSNot`、`AcsSrting`、`UpAccessID`；示例：1 `All Access`、2 `金恒晟`。
-- `TAccessItems`（6 行）：`AccessID`、`ControlID`、`DoorID`、`DoorIndex`、`TzItem`、`AccessNID`、`Type`、`STDoor`、`Forgive`，把权限组绑定到具体门/控制器。【推断】权限下发关系。
-- `TDoorTime`（32 行）：`ID`、`ControlID`、`DoorID`、`Item`、`DoorTimeName`、`FrmTime`/`ToTime`、`Week1`–`Week7`、`Holiday`、`Deleted`、`PassBack` 等，为门开放时段规则。【推断】
-- `TLog`（72,952 行）：`LogID`、`LogDateTime`、`UserCode`、`Event`、`msg`、`Result`、`Computer`，软件操作日志，本应用不展示。
-- `TAlarm`（51,404 行）：`EventID`、`EventTime`、`DoorID`、`ControlID`、`AlarmType`、`PhotoFileName` 等，报警记录，本应用不展示。
+- `TAccessItems`（6 行）：`AccessID`、`AreaID`、`ControlID`、`DoorID`、`DoorIndex`、`TzItem`、`AccessNID`、`Type`、`STDoor`、`Forgive`，把权限组绑定到具体门/控制器；`ControlID=0` 时页面回退到 `TDoor.ControlID`。【确定】字段 / 【推断】权限下发关系。
+- `TDoorTime`（32 行：有效 2、`Deleted=1` 30）：`ID`、`ControlID`、`DoorID`、`Item`、`DoorTimeName`、`FrmTime`/`ToTime`、`Week1`–`Week7`、`Holiday`、`Indetify`、`Deleted`、`EndDate`、`PassBack`、`Month`、`Group`，为门开放时段规则；`FrmTime`/`ToTime` 以 `1899-12-30` 存储仅时间有意义。【确定】
+- `TLog`（72,952 行，v3 测试后 73,157）：`LogID`、`LogDateTime`、`UserCode`、`Event`、`msg`、`Result`、`Computer`，软件与本应用写操作日志（本应用不提供通用日志页）。
+- `TAlarm`（51,404 行，13 列）：`EventID`(PK, IDENTITY)、`EventTime`、`DoorID`、`ControlID`、`AlarmType`(smallint)、`Modify`、`UserID`、`ArFormTime`、`PhotoFileName`、`VideoFile1/2`、`Note`、`SaveTimeStamp`。现有 51,474 行 `AlarmType` 全为 `59`（`TEventType.Event='出门按钮打开'`，`Alarm=true`）；`DoorID` 1–6 为历史门。本应用只读展示（`GET /api/alarms`）。
+- `THoliday`（0 行，8 列）：`HolidayID`(PK, IDENTITY)、`HolidayName`、`HolidayNote`、`FrmTime`、`ToTime`、`Group`、`ISEnableKQ`、`ISEnableAC`。本应用只读展示空表（`GET /api/holidays`）。
 - `TUser`（1 行）：`UserID`、`UserCode`、`UserName`、`UserPassWord` 等软件登录账号，本应用不查询、不暴露。
 
 ## 4. 表间关系（本应用使用）
@@ -219,9 +235,22 @@ TEvent.EventType   ──▶ TEventType.EventID               （事件类型名
 TEvent.DoorID      ──▶ TDoor.DoorID                     （门名称；历史 DoorID 可能无记录）
 TEvent.ControlID   ──▶ TControl.ControlID               （控制器名称）
 TEmployee.DeptID   ──▶ TDeptA.DeptID                    （部门名称）
-TDoor.ControlID    ──▶ TControl.ControlID               （门所属设备）
+TEmployee.JobID    ──▶ TJob.JobID                       （职位名称）
 TEmployee.CardNo   ──▶ 无独立卡表，卡片即人员卡号
+TEmployee.isBlackCard ─▶ 黑名单标志（Blcklist 空表未使用）
+TACCESS.ACCESSID   ──▶ TAccessItems.AccessID            （权限组关联门/控制器）
+TAccessItems.DoorID ──▶ TDoor.DoorID；ControlID ─▶ TControl.ControlID
+TDoorTime.DoorID   ──▶ TDoor.DoorID（ControlID 常为 NULL，经门关联控制器）
+TDoor.ControlID    ──▶ TControl.ControlID               （门所属设备）
 ```
+
+## 4.1 只读配置表字段（v3 页面展示）
+
+- `TACCESS`：`ACCESSID`(PK)、`AccessName`、`ACCESSNot`、`AcsSrting`、`UpAccessID`。
+- `TAccessItems`：`AccessID`、`AreaID`、`ControlID`、`DoorID`、`DoorIndex`、`TzItem`、`AccessNID`、`Type`、`STDoor`、`Forgive`。`ControlID` 可能为 0，页面回退到 `TDoor.ControlID` 对应控制器名称。【确定】字段 / 【推断】下发关系。
+- `TDoorTime`：`ID`(PK)、`ControlID`、`DoorID`、`Item`、`DoorTimeName`、`FrmTime`、`ToTime`、`Week1`–`Week7`、`Holiday`、`Indetify`、`Deleted`、`EndDate`、`PassBack`、`Month`、`Group`。当前 32 行：DoorID 9/10 各 1 条有效（`Deleted=0`，星期 1–7 全 true，时间 `00:00:00`–`23:59:59`），其余 30 条 `Deleted=1`。`FrmTime`/`ToTime` 以 `1899-12-30` 存储，仅时间部分有意义。【确定】
+- `THoliday`：`HolidayID`(PK, IDENTITY)、`HolidayName`、`HolidayNote`、`FrmTime`、`ToTime`、`Group`、`ISEnableKQ`、`ISEnableAC`。当前 0 行。
+- `TAlarm`：详见 3.7；当前 13 列、51,474 行，全部 `AlarmType=59`。
 
 所有查询都用 `LEFT JOIN`，保证历史事件（旧门 ID、`EmployeeID=0`、未知事件类型）仍能展示。
 
@@ -243,15 +272,23 @@ TEmployee.CardNo   ──▶ 无独立卡表，卡片即人员卡号
 
 ## 5.1 备份与写操作记录
 
-- 写库前备份：`D:\PI\backup\axdata-before-emp-write-20261215.bak`（`BACKUP DATABASE AXData ... WITH INIT`，268,386,816 字节 ≈ 256 MiB，`RESTORE VERIFYONLY` 通过）。
-- 写操作仅限 `POST /api/employees`（新增，事务内 `INSERT`/复用空行 `UPDATE` + `TLog`）与 `DELETE /api/employees/:id`（软删除 `UPDATE` + 2 条 `TLog`）；全部 SQL 固定且参数化，其余查询仍走 `query()` 的只读白名单。
+- v2 写库前备份：`D:\PI\backup\axdata-before-emp-write-20261215.bak`（268,386,816 字节，`RESTORE VERIFYONLY` 通过）。
+- v3 写测试前备份：`D:\PI\backup\axdata-before-v3-20261216.bak`（`BACKUP DATABASE AXData ... WITH INIT`，268,911,104 字节，`RESTORE VERIFYONLY` 通过）。
+- v2 写操作：`POST /api/employees`、`DELETE /api/employees/:id`。
+- v3 白名单写操作：新增/编辑员工、停用/启用、黑名单、卡片绑卡/换卡/解绑、软删除员工、部门与职位新增/修改/删除；全部固定参数化 SQL、单事务、写 `TLog`。
+- v3 测试记录（均在备份后创建并清理）：测试部门 `测试_部门_v3`（DeptID=10）、测试职位 `测试_职位_v3`（JobID=3）、测试员工 `测试_可删_v3` / `测试_可删_ui`（均复用软删空行 EmployeeID=891，验证后软删清空并恢复原始空白软删行）；测试前后 `TEmployee`=891/软删 1、`TDeptA`=8、`TJob`=2、`TAlarm`=51,474，真实员工/配置未改动；`TLog` 新增 35 条测试审计记录（v3 只追加日志，`TEvent` 随旧软件写入或保持稳定）。
+- 其余查询仍走 `query()` 的单条 SELECT 只读白名单。
 
 ## 6. 数据特点与限制
 
-1. **无独立卡表**：有效卡片存放在 `TEmployee.CardNo`，一卡一人（875 个非空卡号无重复）；空卡表 `Blcklist`/`TEmpDeleted`/`TVisitor` 等不参与查询。
-2. **照片**：`TEmployee.Photo` 全为 NULL；`TEvent.PhotoFileName` 全非空，但 `智能门禁管理系统/EventPhoto` 目录无文件，因此前端只显示文件名/路径，不做缩略图。
-3. **历史门缺失**：`TEvent` 中 DoorID 1–6 的门已不在 `TDoor`，筛选下拉框额外提供“门#N（历史）”，列表按 `门#N` 回退显示。
-4. **`EmployeeID=0` 事件**：部分事件未写入人员 ID，前端显示“未匹配”，仍可按卡号搜索。
-5. **在线状态非实时**：`TControl.Online` 最后更新时间为 2026-05-22，不能代表当前设备连通性。
-6. **数据持续增长**：现有门禁软件运行中，约 60.3 万行且每日新增；`TEvent` 的 `EventTime`/`DoorID`/`EventType` 有索引，卡号/姓名 `LIKE '%…%'` 会触发扫描（实测约 0.4–0.6 秒）。
-7. **SQL Server 2000 限制**：无 `OFFSET/FETCH`、无 `sys.*` 目录视图；应用使用 `TOP` 子查询分页和 `sysobjects`/`INFORMATION_SCHEMA` 语法。
+1. **无独立卡表**：有效卡片存放在 `TEmployee.CardNo`，一卡一人（非空卡号无重复，但数据库无唯一约束，由应用事务内校验）；`Blcklist`/`TEmpDeleted`/`TVisitor` 等空表不参与查询。
+2. **黑名单来源**：`TEmployee.isBlackCard`（`Blcklist` 全表 0 行且无引用，`TEmployeeBlack` 不存在）。
+3. **部门/职位无软删除列**：`TDeptA`/`TJob` 无 `Deleted` 列，删除仅在无引用时物理执行；被员工/用户部门范围引用时返回 409。
+4. **节假日 `THoliday` 为空**：表存在（8 列）但 0 行，页面只读展示空表。
+5. **照片**：`TEmployee.Photo` 全为 NULL；`TEvent.PhotoFileName` 全非空，但 `智能门禁管理系统/EventPhoto` 目录无文件，因此前端只显示文件名/路径，不做缩略图。
+6. **历史门缺失**：`TEvent` 中 DoorID 1–6 的门已不在 `TDoor`，筛选下拉框额外提供“门#N（历史）”，列表按 `门#N` 回退显示；`TAlarm` 同样存在历史门。
+7. **`EmployeeID=0` 事件**：部分事件未写入人员 ID，前端显示“未匹配”，仍可按卡号搜索；报表按人员汇总时归入 `employeeId=0`“未匹配”。
+8. **报警类型单一**：`TAlarm` 当前全部 `AlarmType=59`（出门按钮打开）。
+9. **在线状态非实时**：`TControl.Online` 最后更新时间为 2026-05-22，不能代表当前设备连通性。
+10. **数据持续增长**：现有门禁软件运行中，`TEvent` 约 60.4 万行且每日新增；`TEvent` 的 `EventTime`/`DoorID`/`EventType` 有索引，卡号/姓名 `LIKE '%…%'` 会触发扫描（实测约 0.4–0.6 秒）；报表分组查询在筛选范围上聚合，界面默认最近 7 天。
+11. **SQL Server 2000 限制**：无 `OFFSET/FETCH`、无 `sys.*` 目录视图；应用使用 `TOP` 子查询分页和 `sysobjects`/`INFORMATION_SCHEMA` 语法。

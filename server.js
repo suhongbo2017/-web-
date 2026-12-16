@@ -3,7 +3,23 @@
 const path = require('path');
 const express = require('express');
 const { sql, query, closePool, config, dbInfo } = require('./lib/db');
-const { createEmployee, deleteEmployeeById } = require('./lib/employee-write');
+const {
+  createEmployee,
+  deleteEmployeeById,
+  updateEmployee,
+  setEmployeeEnabled,
+  setEmployeeBlacklist,
+  updateEmployeeCard,
+  unbindEmployeeCard
+} = require('./lib/employee-write');
+const {
+  createDepartment,
+  updateDepartment,
+  deleteDepartment,
+  createJob,
+  updateJob,
+  deleteJob
+} = require('./lib/dict-write');
 
 const app = express();
 app.disable('x-powered-by');
@@ -88,6 +104,17 @@ function intParam(req, name, { min = 0, max = 2147483647 } = {}) {
   return n;
 }
 
+function parsePathId(raw, label) {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
+    throw HttpError(400, `${label}必须是正整数`);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw HttpError(400, `${label}必须是正整数`);
+  }
+  return n;
+}
+
 function getPaging(req) {
   const page = intParam(req, 'page', { min: 1, max: MAX_PAGE });
   const pageSize = intParam(req, 'pageSize', { min: 1, max: MAX_PAGE_SIZE });
@@ -133,7 +160,7 @@ function getStatusFilter(req) {
     active: 'e.Deleted = 0 AND e.EmpEnable = 1 AND ISNULL(e.isBlackCard, 0) = 0',
     disabled: 'e.Deleted = 0 AND e.EmpEnable = 0',
     deleted: 'e.Deleted = 1',
-    blacklist: 'ISNULL(e.isBlackCard, 0) = 1'
+    blacklist: 'e.Deleted = 0 AND ISNULL(e.isBlackCard, 0) = 1'
   };
   if (!map[status]) throw HttpError(400, 'status 参数无效（active/disabled/deleted/blacklist/all）');
   return { where: [map[status]], params: [] };
@@ -226,6 +253,136 @@ function buildEventFilter(req) {
   return { whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
 }
 
+function fmtTimeOfDay(d) {
+  if (!d) return null;
+  if (typeof d === 'string') return d;
+  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+}
+
+function buildAlarmFilter(req) {
+  const where = [];
+  const params = [];
+  const add = (name, type, value) => {
+    params.push({ name, type, value });
+    return `@${name}`;
+  };
+
+  const fromRaw = strParam(req, 'from', 32);
+  const toRaw = strParam(req, 'to', 32);
+  const from = fromRaw ? parseDateBound(fromRaw, 'from', false) : null;
+  const to = toRaw ? parseDateBound(toRaw, 'to', true) : null;
+  if (from && to && from.value >= to.value) {
+    throw HttpError(400, '开始时间必须早于结束时间');
+  }
+  if (from) where.push(`a.EventTime >= ${add('fromTime', sql.VarChar(20), from.value)}`);
+  if (to) where.push(`a.EventTime ${to.exclusive ? '<' : '<='} ${add('toTime', sql.VarChar(20), to.value)}`);
+
+  const q = strParam(req, 'q', 100);
+  if (q) {
+    const like = add('q', sql.NVarChar(220), `%${escLike(q)}%`);
+    where.push(`(a.PhotoFileName LIKE ${like} ESCAPE '\\' OR a.Note LIKE ${like} ESCAPE '\\')`);
+  }
+  const door = intParam(req, 'door', { min: 0, max: 2147483647 });
+  if (door !== null) where.push(`a.DoorID = ${add('door', sql.Int, door)}`);
+  const alarmType = intParam(req, 'alarmType', { min: 0, max: 32000 });
+  if (alarmType !== null) where.push(`a.AlarmType = ${add('alarmType', sql.Int, alarmType)}`);
+
+  return { whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+}
+
+const REPORT_GROUPS = {
+  day: {
+    label: '每日',
+    groupExpr: `CONVERT(varchar(10), e.EventTime, 120)`,
+    countSelect: `CONVERT(varchar(10), e.EventTime, 120) AS g`,
+    select: `CONVERT(varchar(10), e.EventTime, 120) AS dayKey,
+      COUNT(*) AS total,
+      SUM(CASE WHEN e.EventType = 11 THEN 1 ELSE 0 END) AS inCount,
+      SUM(CASE WHEN e.EventType = 10 THEN 1 ELSE 0 END) AS outCount,
+      SUM(CASE WHEN e.EventType NOT IN (10, 11) THEN 1 ELSE 0 END) AS otherCount,
+      COUNT(DISTINCT e.EmployeeID) AS employeeCount,
+      COUNT(DISTINCT e.DoorID) AS doorCount,
+      MIN(e.EventTime) AS firstTime,
+      MAX(e.EventTime) AS lastTime`,
+    orderBy: `CONVERT(varchar(10), e.EventTime, 120) DESC`,
+    csvHeader: ['日期', '记录数', '进门', '出门', '其他', '涉及人员数', '涉及门数', '最早时间', '最晚时间'],
+    map: (r) => ({
+      day: r.dayKey,
+      total: r.total,
+      inCount: r.inCount,
+      outCount: r.outCount,
+      otherCount: r.otherCount,
+      employeeCount: r.employeeCount,
+      doorCount: r.doorCount,
+      firstTime: fmtDateTime(r.firstTime),
+      lastTime: fmtDateTime(r.lastTime)
+    }),
+    csvRow: (r) => [r.day, r.total, r.inCount, r.outCount, r.otherCount, r.employeeCount, r.doorCount, r.firstTime, r.lastTime]
+  },
+  employee: {
+    label: '每人',
+    groupExpr: `e.EmployeeID, emp.EmployeeName, emp.EmployeeCode`,
+    countSelect: `e.EmployeeID`,
+    select: `e.EmployeeID, emp.EmployeeName, emp.EmployeeCode,
+      COUNT(*) AS total,
+      SUM(CASE WHEN e.EventType = 11 THEN 1 ELSE 0 END) AS inCount,
+      SUM(CASE WHEN e.EventType = 10 THEN 1 ELSE 0 END) AS outCount,
+      SUM(CASE WHEN e.EventType NOT IN (10, 11) THEN 1 ELSE 0 END) AS otherCount,
+      COUNT(DISTINCT e.DoorID) AS doorCount,
+      MIN(e.EventTime) AS firstTime,
+      MAX(e.EventTime) AS lastTime`,
+    orderBy: `COUNT(*) DESC, e.EmployeeID ASC`,
+    csvHeader: ['人员ID', '姓名', '工号', '记录数', '进门', '出门', '其他', '涉及门数', '最早时间', '最晚时间'],
+    map: (r) => ({
+      employeeId: r.EmployeeID,
+      employeeName: r.EmployeeName || (r.EmployeeID ? null : '未匹配'),
+      employeeCode: r.EmployeeCode || null,
+      total: r.total,
+      inCount: r.inCount,
+      outCount: r.outCount,
+      otherCount: r.otherCount,
+      doorCount: r.doorCount,
+      firstTime: fmtDateTime(r.firstTime),
+      lastTime: fmtDateTime(r.lastTime)
+    }),
+    csvRow: (r) => [r.employeeId, r.employeeName || '', r.employeeCode || '', r.total, r.inCount, r.outCount, r.otherCount, r.doorCount, r.firstTime, r.lastTime]
+  },
+  door: {
+    label: '每门',
+    groupExpr: `e.DoorID, d.DoorName`,
+    countSelect: `e.DoorID`,
+    select: `e.DoorID, d.DoorName AS DoorRawName,
+      COUNT(*) AS total,
+      SUM(CASE WHEN e.EventType = 11 THEN 1 ELSE 0 END) AS inCount,
+      SUM(CASE WHEN e.EventType = 10 THEN 1 ELSE 0 END) AS outCount,
+      SUM(CASE WHEN e.EventType NOT IN (10, 11) THEN 1 ELSE 0 END) AS otherCount,
+      COUNT(DISTINCT e.EmployeeID) AS employeeCount,
+      MIN(e.EventTime) AS firstTime,
+      MAX(e.EventTime) AS lastTime`,
+    orderBy: `COUNT(*) DESC, e.DoorID ASC`,
+    csvHeader: ['门ID', '门名称', '记录数', '进门', '出门', '其他', '涉及人员数', '最早时间', '最晚时间'],
+    map: (r) => ({
+      doorId: r.DoorID,
+      doorName: formatDoorName(r.DoorRawName, r.DoorID),
+      total: r.total,
+      inCount: r.inCount,
+      outCount: r.outCount,
+      otherCount: r.otherCount,
+      employeeCount: r.employeeCount,
+      firstTime: fmtDateTime(r.firstTime),
+      lastTime: fmtDateTime(r.lastTime)
+    }),
+    csvRow: (r) => [r.doorId, r.doorName || '', r.total, r.inCount, r.outCount, r.otherCount, r.employeeCount, r.firstTime, r.lastTime]
+  }
+};
+
+function getReportGroup(req) {
+  const groupBy = strParam(req, 'groupBy', 16) || 'day';
+  const group = REPORT_GROUPS[groupBy];
+  if (!group) throw HttpError(400, 'groupBy 参数无效（day/employee/door）');
+  return { groupBy, group };
+}
+
 async function fetchDoors() {
   const rows = await query(`
     SELECT d.DoorID, d.DoorName, d.ControlID, d.DoorEnable, d.DoorVisible, d.DoorAddress,
@@ -277,13 +434,44 @@ async function fetchControls() {
 
 // ---------------- API ----------------
 
+const WRITE_ROUTES = [
+  { method: 'POST', pattern: /^\/employees$/ },
+  { method: 'PUT', pattern: /^\/employees\/\d+$/ },
+  { method: 'DELETE', pattern: /^\/employees\/\d+$/ },
+  { method: 'POST', pattern: /^\/employees\/\d+\/status$/ },
+  { method: 'POST', pattern: /^\/employees\/\d+\/blacklist$/ },
+  { method: 'PUT', pattern: /^\/employees\/\d+\/card$/ },
+  { method: 'DELETE', pattern: /^\/employees\/\d+\/card$/ },
+  { method: 'POST', pattern: /^\/departments$/ },
+  { method: 'PUT', pattern: /^\/departments\/\d+$/ },
+  { method: 'DELETE', pattern: /^\/departments\/\d+$/ },
+  { method: 'POST', pattern: /^\/jobs$/ },
+  { method: 'PUT', pattern: /^\/jobs\/\d+$/ },
+  { method: 'DELETE', pattern: /^\/jobs\/\d+$/ }
+];
+const WRITE_ENDPOINT_DOCS = [
+  'POST /api/employees',
+  'PUT /api/employees/:id',
+  'DELETE /api/employees/:id',
+  'POST /api/employees/:id/status',
+  'POST /api/employees/:id/blacklist',
+  'PUT /api/employees/:id/card',
+  'DELETE /api/employees/:id/card',
+  'POST /api/departments',
+  'PUT /api/departments/:id',
+  'DELETE /api/departments/:id',
+  'POST /api/jobs',
+  'PUT /api/jobs/:id',
+  'DELETE /api/jobs/:id'
+];
+
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
-  const isEmployeeWrite =
-    (req.method === 'POST' && req.path === '/employees') ||
-    (req.method === 'DELETE' && /^\/employees\/\d+$/.test(req.path));
-  if (req.method !== 'GET' && req.method !== 'HEAD' && !isEmployeeWrite) {
-    return res.status(405).json({ error: '只读保护：仅支持 GET（仅开放 POST /api/employees 与 DELETE /api/employees/:id）' });
+  const allowed = WRITE_ROUTES.some((r) => r.method === req.method && r.pattern.test(req.path));
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !allowed) {
+    return res.status(405).json({
+      error: '只读保护：仅支持 GET/HEAD，写操作仅限白名单接口（人员/卡片/部门/职位维护）'
+    });
   }
   next();
 });
@@ -295,7 +483,7 @@ app.get('/api/health', asyncHandler(async (req, res) => {
     db: { ...dbInfo, name: rows[0] && rows[0].dbName },
     readonly: false,
     readOnlyQuery: true,
-    writeEndpoints: ['POST /api/employees', 'DELETE /api/employees/:id'],
+    writeEndpoints: WRITE_ENDPOINT_DOCS,
     serverTime: fmtLocalDateTime(new Date())
   });
 }));
@@ -363,15 +551,21 @@ app.get('/api/overview', asyncHandler(async (req, res) => {
 }));
 
 app.get('/api/meta', asyncHandler(async (req, res) => {
-  const [deptRows, doors, eventDoorRows, typeRows] = await Promise.all([
+  const [deptRows, jobRows, doors, eventDoorRows, typeRows, alarmTypeRows] = await Promise.all([
     query(`SELECT DeptID, DeptName FROM TDeptA ORDER BY DeptID`),
+    query(`SELECT JobID, JobName FROM TJob ORDER BY JobID`),
     fetchDoors(),
     query(`SELECT DISTINCT DoorID FROM TEvent ORDER BY DoorID`),
     query(`
       SELECT DISTINCT e.EventType, t.Event AS EventName
       FROM TEvent e
       LEFT JOIN TEventType t ON t.EventID = e.EventType
-      ORDER BY e.EventType`)
+      ORDER BY e.EventType`),
+    query(`
+      SELECT DISTINCT a.AlarmType, t.Event AS AlarmName
+      FROM TAlarm a
+      LEFT JOIN TEventType t ON t.EventID = a.AlarmType
+      ORDER BY a.AlarmType`)
   ]);
 
   const known = new Set(doors.map((d) => d.doorId));
@@ -385,10 +579,15 @@ app.get('/api/meta', asyncHandler(async (req, res) => {
 
   res.json({
     departments: deptRows.map((r) => ({ deptId: r.DeptID, name: r.DeptName || `部门#${r.DeptID}` })),
+    jobs: jobRows.map((r) => ({ jobId: r.JobID, name: r.JobName || `职位#${r.JobID}` })),
     doors: filterDoors,
     eventTypes: typeRows.map((r) => ({
       eventType: r.EventType,
       name: r.EventName || `类型#${r.EventType}`
+    })),
+    alarmTypes: alarmTypeRows.map((r) => ({
+      alarmType: r.AlarmType,
+      name: r.AlarmName || `报警类型#${r.AlarmType}`
     }))
   });
 }));
@@ -515,11 +714,13 @@ app.get('/api/employees', asyncHandler(async (req, res) => {
   const rows = await query(
     `SELECT * FROM (
        SELECT TOP ${topN}
-         e.EmployeeID, e.EmployeeCode, e.EmployeeName, e.CardNo, e.DeptID,
-         e.EmpEnable, e.Deleted, e.Leave, e.isBlackCard, e.Status, e.RegDate, e.EndDate, e.Note1,
-         d.DeptName
+         e.EmployeeID, e.EmployeeCode, e.EmployeeName, e.CardNo, e.DeptID, e.JobID,
+         e.EmpEnable, e.Deleted, e.Leave, e.isBlackCard, e.Status, e.Sex, e.Birthday,
+         e.RegDate, e.EndDate, e.Note1,
+         d.DeptName, j.JobName
        FROM TEmployee e
        LEFT JOIN TDeptA d ON d.DeptID = e.DeptID
+       LEFT JOIN TJob j ON j.JobID = e.JobID
        ${whereSql}
        ORDER BY e.EmployeeID ASC
      ) AS p
@@ -541,7 +742,14 @@ app.get('/api/employees', asyncHandler(async (req, res) => {
       cardNo: r.CardNo || null,
       deptId: r.DeptID,
       deptName: r.DeptName || (r.DeptID ? `部门#${r.DeptID}` : '未分配'),
+      jobId: r.JobID === null || r.JobID === undefined ? 0 : r.JobID,
+      jobName: r.JobName || null,
+      empEnable: !!r.EmpEnable,
+      blacklisted: !!r.isBlackCard,
       ...empState(r),
+      sex: r.Sex ? 1 : 0,
+      sexText: r.Sex ? '女' : '男',
+      birthday: fmtDate(r.Birthday),
       leave: !!r.Leave,
       status: r.Status,
       regDate: fmtDate(r.RegDate),
@@ -565,6 +773,8 @@ app.get('/api/cards', asyncHandler(async (req, res) => {
     const like = add('q', sql.NVarChar(120), `%${escLike(q)}%`);
     where.push(`(e.CardNo LIKE ${like} ESCAPE '\\' OR e.EmployeeName LIKE ${like} ESCAPE '\\' OR e.EmployeeCode LIKE ${like} ESCAPE '\\')`);
   }
+  const dept = intParam(req, 'dept', { min: 0, max: 2147483647 });
+  if (dept !== null) where.push(`e.DeptID = ${add('dept', sql.Int, dept)}`);
   const st = getStatusFilter(req);
   where.push(...st.where);
   const whereSql = `WHERE ${where.join(' AND ')}`;
@@ -613,20 +823,347 @@ app.get('/api/doors', asyncHandler(async (req, res) => {
   res.json({ doors, controls });
 }));
 
+app.get('/api/departments', asyncHandler(async (req, res) => {
+  const rows = await query(`
+    SELECT d.DeptID, d.UpDeptID, d.DeptLevel, d.Deptcode, d.DeptName, d.DeptNote,
+           (SELECT COUNT(*) FROM TEmployee e WHERE e.DeptID = d.DeptID) AS EmployeeCount,
+           (SELECT COUNT(*) FROM TEmployee e WHERE e.DeptID = d.DeptID AND e.Deleted = 0) AS ActiveEmployeeCount
+    FROM TDeptA d
+    ORDER BY d.DeptID`);
+  res.json({
+    total: rows.length,
+    rows: rows.map((r) => ({
+      deptId: r.DeptID,
+      upDeptId: r.UpDeptID,
+      deptLevel: r.DeptLevel,
+      deptCode: r.Deptcode || null,
+      deptName: r.DeptName || '',
+      note: r.DeptNote || null,
+      employeeCount: r.EmployeeCount || 0,
+      activeEmployeeCount: r.ActiveEmployeeCount || 0
+    }))
+  });
+}));
+
+app.get('/api/jobs', asyncHandler(async (req, res) => {
+  const rows = await query(`
+    SELECT j.JobID, j.JobCode, j.JobName, j.JobNote,
+           (SELECT COUNT(*) FROM TEmployee e WHERE e.JobID = j.JobID) AS EmployeeCount,
+           (SELECT COUNT(*) FROM TEmployee e WHERE e.JobID = j.JobID AND e.Deleted = 0) AS ActiveEmployeeCount
+    FROM TJob j
+    ORDER BY j.JobID`);
+  res.json({
+    total: rows.length,
+    rows: rows.map((r) => ({
+      jobId: r.JobID,
+      jobCode: r.JobCode || null,
+      jobName: r.JobName || '',
+      note: r.JobNote || null,
+      employeeCount: r.EmployeeCount || 0,
+      activeEmployeeCount: r.ActiveEmployeeCount || 0
+    }))
+  });
+}));
+
+app.get('/api/access-groups', asyncHandler(async (req, res) => {
+  const [groupRows, itemRows] = await Promise.all([
+    query(`SELECT ACCESSID, AccessName, ACCESSNot, UpAccessID FROM TACCESS ORDER BY ACCESSID`),
+    query(`
+      SELECT i.AccessID, i.AreaID, i.ControlID, i.DoorID, i.DoorIndex, i.TzItem,
+             i.AccessNID, i.Type, i.STDoor, i.Forgive,
+             CASE WHEN i.ControlID IS NULL OR i.ControlID = 0 THEN d.ControlID ELSE i.ControlID END AS EffectiveControlID,
+             COALESCE(c.Name, dc.Name) AS ControlName,
+             d.DoorName AS DoorRawName
+      FROM TAccessItems i
+      LEFT JOIN TDoor d ON d.DoorID = i.DoorID
+      LEFT JOIN TControl c ON c.ControlID = i.ControlID
+      LEFT JOIN TControl dc ON dc.ControlID = d.ControlID
+      ORDER BY i.AccessID, i.DoorID, i.ControlID`)
+  ]);
+  const groups = groupRows.map((r) => ({
+    accessId: r.ACCESSID,
+    accessName: r.AccessName || `权限组#${r.ACCESSID}`,
+    note: r.ACCESSNot || null,
+    upAccessId: r.UpAccessID === null || r.UpAccessID === undefined ? null : r.UpAccessID,
+    items: []
+  }));
+  const byId = new Map(groups.map((g) => [g.accessId, g]));
+  for (const r of itemRows) {
+    let g = byId.get(r.AccessID);
+    if (!g) {
+      g = { accessId: r.AccessID, accessName: `权限组#${r.AccessID}`, note: null, upAccessId: null, items: [] };
+      byId.set(r.AccessID, g);
+      groups.push(g);
+    }
+    g.items.push({
+      areaId: r.AreaID,
+      controlId: r.EffectiveControlID === null || r.EffectiveControlID === undefined ? r.ControlID : r.EffectiveControlID,
+      controlName: r.ControlName || null,
+      doorId: r.DoorID,
+      doorName: formatDoorName(r.DoorRawName, r.DoorID),
+      doorIndex: r.DoorIndex,
+      tzItem: r.TzItem,
+      accessNid: r.AccessNID,
+      type: r.Type,
+      stdoor: r.STDoor || null,
+      forgive: !!r.Forgive
+    });
+  }
+  res.json({ totalGroups: groups.length, totalItems: itemRows.length, groups });
+}));
+
+app.get('/api/door-times', asyncHandler(async (req, res) => {
+  const includeRaw = strParam(req, 'includeDeleted', 8);
+  if (includeRaw && !['0', '1', 'true', 'false'].includes(includeRaw)) {
+    throw HttpError(400, 'includeDeleted 参数无效（0/1/true/false）');
+  }
+  const includeDeleted = includeRaw === '1' || includeRaw === 'true';
+  const rows = await query(`
+    SELECT t.ID, t.ControlID, t.DoorID, t.Item, t.DoorTimeName, t.FrmTime, t.ToTime,
+           t.Week1, t.Week2, t.Week3, t.Week4, t.Week5, t.Week6, t.Week7,
+           t.Holiday, t.Indetify, t.Deleted, t.EndDate, t.PassBack, t.Month, t.[Group],
+           d.DoorName AS DoorRawName,
+           CASE WHEN t.ControlID IS NULL OR t.ControlID = 0 THEN d.ControlID ELSE t.ControlID END AS EffectiveControlID,
+           COALESCE(c.Name, dc.Name) AS ControlName
+    FROM TDoorTime t
+    LEFT JOIN TDoor d ON d.DoorID = t.DoorID
+    LEFT JOIN TControl c ON c.ControlID = t.ControlID
+    LEFT JOIN TControl dc ON dc.ControlID = d.ControlID
+    ${includeDeleted ? '' : 'WHERE t.Deleted = 0'}
+    ORDER BY t.DoorID, t.Item, t.ID`);
+  const mapped = rows.map((r) => ({
+    id: r.ID,
+    doorId: r.DoorID,
+    doorName: formatDoorName(r.DoorRawName, r.DoorID),
+    controlId: r.EffectiveControlID === null || r.EffectiveControlID === undefined ? r.ControlID : r.EffectiveControlID,
+    controlName: r.ControlName || null,
+    item: r.Item,
+    name: r.DoorTimeName || null,
+    frmTime: fmtTimeOfDay(r.FrmTime),
+    toTime: fmtTimeOfDay(r.ToTime),
+    weeks: [r.Week1, r.Week2, r.Week3, r.Week4, r.Week5, r.Week6, r.Week7].map((v) => !!v),
+    holiday: !!r.Holiday,
+    identify: r.Indetify,
+    deleted: !!r.Deleted,
+    endDate: fmtDate(r.EndDate),
+    passBack: !!r.PassBack,
+    month: r.Month,
+    group: r.Group
+  }));
+  res.json({
+    total: mapped.length,
+    activeCount: mapped.filter((x) => !x.deleted).length,
+    deletedCount: mapped.filter((x) => x.deleted).length,
+    includeDeleted,
+    rows: mapped
+  });
+}));
+
+app.get('/api/holidays', asyncHandler(async (req, res) => {
+  const rows = await query(`
+    SELECT HolidayID, HolidayName, HolidayNote, FrmTime, ToTime, [Group], ISEnableKQ, ISEnableAC
+    FROM THoliday
+    ORDER BY FrmTime, HolidayID`);
+  res.json({
+    total: rows.length,
+    rows: rows.map((r) => ({
+      holidayId: r.HolidayID,
+      name: r.HolidayName || '',
+      note: r.HolidayNote || null,
+      frmTime: fmtDateTime(r.FrmTime),
+      toTime: fmtDateTime(r.ToTime),
+      group: r.Group,
+      enableKq: !!r.ISEnableKQ,
+      enableAc: !!r.ISEnableAC
+    }))
+  });
+}));
+
+app.get('/api/alarms', asyncHandler(async (req, res) => {
+  const paging = getPaging(req);
+  const { whereSql, params } = buildAlarmFilter(req);
+
+  const countRows = await query(`SELECT COUNT(*) AS total FROM TAlarm a ${whereSql}`, params);
+  const total = (countRows[0] && countRows[0].total) || 0;
+  const topN = paging.offset + paging.pageSize;
+  const rows = await query(
+    `SELECT TOP ${topN}
+       a.EventID, a.EventTime, a.DoorID, a.ControlID, a.AlarmType, a.Modify,
+       a.ArFormTime, a.PhotoFileName, a.Note,
+       d.DoorName AS DoorRawName, c.Name AS ControlName, t.Event AS AlarmTypeName
+     FROM TAlarm a
+     LEFT JOIN TDoor d ON d.DoorID = a.DoorID
+     LEFT JOIN TControl c ON c.ControlID = a.ControlID
+     LEFT JOIN TEventType t ON t.EventID = a.AlarmType
+     ${whereSql}
+     ORDER BY a.EventID DESC`,
+    params
+  );
+  const pageRows = rows.slice(paging.offset, paging.offset + paging.pageSize);
+  res.json({
+    page: paging.page,
+    pageSize: paging.pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / paging.pageSize)),
+    rows: pageRows.map((r) => ({
+      eventId: r.EventID,
+      time: fmtDateTime(r.EventTime),
+      doorId: r.DoorID,
+      doorName: formatDoorName(r.DoorRawName, r.DoorID),
+      controlId: r.ControlID,
+      controlName: r.ControlName || (r.ControlID ? `控制器#${r.ControlID}` : null),
+      alarmType: r.AlarmType,
+      alarmTypeName: r.AlarmTypeName || `报警类型#${r.AlarmType}`,
+      photo: r.PhotoFileName || null,
+      note: r.Note || null,
+      modify: r.Modify === null || r.Modify === undefined ? null : r.Modify,
+      arFormTime: fmtDateTime(r.ArFormTime)
+    }))
+  });
+}));
+
+app.get('/api/reports/events', asyncHandler(async (req, res) => {
+  const paging = getPaging(req);
+  const { groupBy, group } = getReportGroup(req);
+  const { whereSql, params } = buildEventFilter(req);
+  const baseFrom = `
+    FROM TEvent e
+    LEFT JOIN TEmployee emp ON emp.EmployeeID = e.EmployeeID
+    LEFT JOIN TDoor d ON d.DoorID = e.DoorID`;
+
+  const countRows = await query(
+    `SELECT COUNT(*) AS total
+     FROM (SELECT ${group.countSelect} ${baseFrom} ${whereSql} GROUP BY ${group.groupExpr}) g`,
+    params
+  );
+  const total = (countRows[0] && countRows[0].total) || 0;
+
+  const topN = paging.offset + paging.pageSize;
+  const rows = await query(
+    `SELECT TOP ${topN}
+       ${group.select}
+     ${baseFrom}
+     ${whereSql}
+     GROUP BY ${group.groupExpr}
+     ORDER BY ${group.orderBy}`,
+    params
+  );
+  const pageRows = rows.slice(paging.offset, paging.offset + paging.pageSize);
+
+  res.json({
+    groupBy,
+    groupLabel: group.label,
+    page: paging.page,
+    pageSize: paging.pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / paging.pageSize)),
+    rows: pageRows.map(group.map)
+  });
+}));
+
+app.get('/api/reports/events.csv', asyncHandler(async (req, res) => {
+  const { groupBy, group } = getReportGroup(req);
+  const { whereSql, params } = buildEventFilter(req);
+  const baseFrom = `
+    FROM TEvent e
+    LEFT JOIN TEmployee emp ON emp.EmployeeID = e.EmployeeID
+    LEFT JOIN TDoor d ON d.DoorID = e.DoorID`;
+  const rows = await query(
+    `SELECT TOP ${EXPORT_MAX_ROWS + 1}
+       ${group.select}
+     ${baseFrom}
+     ${whereSql}
+     GROUP BY ${group.groupExpr}
+     ORDER BY ${group.orderBy}`,
+    params
+  );
+  const truncated = rows.length > EXPORT_MAX_ROWS;
+  const list = truncated ? rows.slice(0, EXPORT_MAX_ROWS) : rows;
+  const lines = [group.csvHeader.map(csvCell).join(',')];
+  for (const raw of list) {
+    lines.push(group.csvRow(group.map(raw)).map(csvCell).join(','));
+  }
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="reports_${groupBy}_${stamp}.csv"`);
+  res.setHeader('X-Export-Rows', String(list.length));
+  res.setHeader('X-Export-Truncated', truncated ? 'true' : 'false');
+  res.send('\uFEFF' + lines.join('\r\n') + '\r\n');
+}));
+
 app.post('/api/employees', asyncHandler(async (req, res) => {
   const result = await createEmployee(req.body);
   res.status(201).json({ ok: true, ...result });
 }));
 
 app.delete('/api/employees/:id', asyncHandler(async (req, res) => {
-  if (!/^\d+$/.test(req.params.id)) {
-    throw HttpError(400, '员工ID 必须是正整数');
-  }
-  const id = Number(req.params.id);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw HttpError(400, '员工ID 必须是正整数');
-  }
+  const id = parsePathId(req.params.id, '员工ID');
   const result = await deleteEmployeeById(id);
+  res.json({ ok: true, ...result });
+}));
+
+app.put('/api/employees/:id', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '员工ID');
+  const result = await updateEmployee(id, req.body);
+  res.json({ ok: true, ...result });
+}));
+
+app.post('/api/employees/:id/status', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '员工ID');
+  const result = await setEmployeeEnabled(id, req.body);
+  res.json({ ok: true, ...result });
+}));
+
+app.post('/api/employees/:id/blacklist', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '员工ID');
+  const result = await setEmployeeBlacklist(id, req.body);
+  res.json({ ok: true, ...result });
+}));
+
+app.put('/api/employees/:id/card', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '员工ID');
+  const result = await updateEmployeeCard(id, req.body);
+  res.json({ ok: true, ...result });
+}));
+
+app.delete('/api/employees/:id/card', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '员工ID');
+  const result = await unbindEmployeeCard(id);
+  res.json({ ok: true, ...result });
+}));
+
+app.post('/api/departments', asyncHandler(async (req, res) => {
+  const result = await createDepartment(req.body);
+  res.status(201).json({ ok: true, ...result });
+}));
+
+app.put('/api/departments/:id', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '部门ID');
+  const result = await updateDepartment(id, req.body);
+  res.json({ ok: true, ...result });
+}));
+
+app.delete('/api/departments/:id', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '部门ID');
+  const result = await deleteDepartment(id);
+  res.json({ ok: true, ...result });
+}));
+
+app.post('/api/jobs', asyncHandler(async (req, res) => {
+  const result = await createJob(req.body);
+  res.status(201).json({ ok: true, ...result });
+}));
+
+app.put('/api/jobs/:id', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '职位ID');
+  const result = await updateJob(id, req.body);
+  res.json({ ok: true, ...result });
+}));
+
+app.delete('/api/jobs/:id', asyncHandler(async (req, res) => {
+  const id = parsePathId(req.params.id, '职位ID');
+  const result = await deleteJob(id);
   res.json({ ok: true, ...result });
 }));
 
