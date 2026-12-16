@@ -110,8 +110,8 @@ node server.js                        # 或 npm start
 | `GET /api/meta` | GET | 筛选项：部门、职位、门（含历史门）、事件类型、报警类型 |
 | `GET /api/events` | GET | 进出记录分页查询 |
 | `GET /api/events.csv` | GET | 按当前筛选导出 CSV（UTF-8 BOM，上限 50000 行，响应头 `X-Export-Rows` / `X-Export-Truncated`） |
-| `GET /api/employees` | GET | 人员分页查询（默认 `Deleted=0`，`status=deleted/all` 可查软删除行；含职位/性别/生日/启用/黑名单标记） |
-| `GET /api/cards` | GET | 卡片分页查询（支持 `q`/`dept`/`status`） |
+| `GET /api/employees` | GET | 人员分页查询（支持 `q`/`dept`/`status`/`sort`/`order`，默认 `EmployeeID` 升序；默认 `Deleted=0`，`status=deleted/all` 可查软删除行；含职位/性别/生日/启用/黑名单标记） |
+| `GET /api/cards` | GET | 卡片分页查询（支持 `q`/`dept`/`status`/`sort`/`order`，默认 `EmployeeID` 升序） |
 | `GET /api/doors` | GET | 门与控制器列表 |
 | `GET /api/departments` / `GET /api/jobs` | GET | 部门/职位字典列表（含员工引用计数） |
 | `GET /api/access-groups` | GET | 权限组 `TACCESS` 与 `TAccessItems` 只读列表 |
@@ -166,8 +166,9 @@ node server.js                        # 或 npm start
 
 - `/api/events`：`from`、`to`（`YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm[:ss]`，也可用 `T` 分隔）、`q`（姓名/工号）、`card`（卡号，部分匹配）、`door`（门 ID）、`eventType`、`page`（1–10000）、`pageSize`（1–200，默认 50）。按 `EventTime DESC, EventID DESC` 倒序。
 - `/api/events.csv`：接受与 `/api/events` 相同的筛选参数（忽略分页），按当前筛选结果导出。
-- `/api/employees`：`q`（姓名/工号/卡号）、`dept`（部门 ID）、`status`（默认空 = 未删除；`active` / `disabled` / `blacklist` / `deleted` / `all`）、`page`、`pageSize`。
-- `/api/cards`：`q`（卡号/持有人/工号）、`dept`（部门 ID）、`status`、`page`、`pageSize`。
+- `/api/employees`：`q`（姓名/工号/卡号）、`dept`（部门 ID）、`status`（默认空 = 未删除；`active` / `disabled` / `blacklist` / `deleted` / `all`）、`sort`、`order`、`page`、`pageSize`。
+- `/api/cards`：`q`（卡号/持有人/工号）、`dept`（部门 ID）、`status`、`sort`、`order`、`page`、`pageSize`。
+- 排序参数（仅 `/api/employees`、`/api/cards`）：`sort` 取页面展示字段的固定白名单，`order` 为 `asc` 或 `desc`（大小写不敏感，默认 `asc`）。不传 `sort` 时保持默认 `EmployeeID ASC`；仅传 `order` 时按该方向对 `EmployeeID` 排序。白名单映射为固定 SQL 列/表达式，绝不拼接未校验字符串；非法 `sort`（含注入串、重复参数）或非法 `order` 返回 `400`。人员可排序列：`employeeCode`、`employeeName`、`cardNo`、`deptName`、`jobName`、`state`、`regDate`、`endDate`；卡片可排序列：`cardNo`、`employeeName`、`employeeCode`、`deptName`、`state`、`endDate`。人员/卡片列表当前没有 CSV 导出接口。
 - `/api/alarms`：`from`、`to`、`door`、`alarmType`、`q`（照片文件名/备注）、`page`、`pageSize`。
 - `/api/reports/events` / `/api/reports/events.csv`：`groupBy=day|employee|door`（默认 `day`），筛选参数同 `/api/events`；`inCount`=事件类型 11 进门，`outCount`=事件类型 10 出门，`otherCount`=其余。
 - `/api/door-times`：`includeDeleted=0|1`（默认仅 `Deleted=0`，当前有效 2 条、已删除 30 条）。

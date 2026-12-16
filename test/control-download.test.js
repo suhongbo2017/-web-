@@ -425,4 +425,69 @@ if (!fs.existsSync(realConfigPath)) {
     assert.equal(disabled.body.enabled, false);
     assert.equal(disabled.body.listening.targetListening, false);
   });
+
+  test('人员/卡片排序非法参数返回 400（白名单与方向校验，不查询数据库）', async () => {
+    const badUrls = [
+      '/api/employees?sort=employeeId',
+      '/api/employees?sort=1%3B%20DROP%20TABLE%20TEmployee',
+      '/api/employees?sort=employeeName%20DESC',
+      '/api/employees?sort=employeeName&order=sideways',
+      '/api/employees?sort=employeeName&order=desc%3B--',
+      '/api/employees?sort=employeeCode&sort=employeeName',
+      '/api/cards?sort=employeeId',
+      '/api/cards?sort=deptName%20ASC',
+      '/api/cards?sort=cardNo&order=up',
+      '/api/cards?sort=cardNo&order=1'
+    ];
+    for (const url of badUrls) {
+      const res = await jsonFetch(url);
+      assert.equal(res.status, 400, url);
+      assert.ok(res.body && typeof res.body.error === 'string' && res.body.error.length > 0, url);
+    }
+    const badEmpSort = await jsonFetch('/api/employees?sort=foo');
+    assert.ok(badEmpSort.body.error.includes('employeeCode'));
+    const badCardSort = await jsonFetch('/api/cards?sort=foo');
+    assert.ok(badCardSort.body.error.includes('cardNo'));
+  });
+
+  test('人员/卡片排序白名单可用、默认仍按 EmployeeID 升序（只读）', async () => {
+    const employeeSorts = ['employeeCode', 'employeeName', 'cardNo', 'deptName', 'jobName', 'state', 'regDate', 'endDate'];
+    for (const sort of employeeSorts) {
+      for (const order of ['asc', 'desc']) {
+        const res = await jsonFetch(`/api/employees?pageSize=5&sort=${sort}&order=${order}`);
+        assert.equal(res.status, 200, `${sort}/${order}`);
+        assert.ok(Array.isArray(res.body.rows));
+        assert.equal(res.body.rows.length, Math.min(5, res.body.total));
+      }
+    }
+
+    const cardSorts = ['cardNo', 'employeeName', 'employeeCode', 'deptName', 'state', 'endDate'];
+    for (const sort of cardSorts) {
+      for (const order of ['asc', 'desc']) {
+        const res = await jsonFetch(`/api/cards?pageSize=5&sort=${sort}&order=${order}`);
+        assert.equal(res.status, 200, `${sort}/${order}`);
+        assert.ok(Array.isArray(res.body.rows));
+        assert.equal(res.body.rows.length, Math.min(5, res.body.total));
+      }
+    }
+
+    const empDefault = await jsonFetch('/api/employees?pageSize=10');
+    assert.equal(empDefault.status, 200);
+    const empDefaultIds = empDefault.body.rows.map((r) => r.employeeId);
+    assert.deepEqual(empDefaultIds, [...empDefaultIds].sort((a, b) => a - b));
+
+    const empOrderOnly = await jsonFetch('/api/employees?pageSize=10&order=desc');
+    assert.equal(empOrderOnly.status, 200);
+    const empDescIds = empOrderOnly.body.rows.map((r) => r.employeeId);
+    assert.deepEqual(empDescIds, [...empDescIds].sort((a, b) => b - a));
+
+    const cardDefault = await jsonFetch('/api/cards?pageSize=10');
+    assert.equal(cardDefault.status, 200);
+    const cardDefaultIds = cardDefault.body.rows.map((r) => r.employeeId);
+    assert.deepEqual(cardDefaultIds, [...cardDefaultIds].sort((a, b) => a - b));
+
+    const empFiltered = await jsonFetch('/api/employees?pageSize=5&page=1&sort=employeeName&order=asc&status=active');
+    assert.equal(empFiltered.status, 200);
+    for (const row of empFiltered.body.rows) assert.equal(row.stateCode, 'active');
+  });
 }

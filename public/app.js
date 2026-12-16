@@ -5,8 +5,8 @@
     view: 'overview',
     meta: null,
     events: { page: 1, filters: {} },
-    employees: { page: 1, filters: {}, rows: [] },
-    cards: { page: 1, filters: {}, rows: [] },
+    employees: { page: 1, filters: {}, sort: null, order: null, rows: [] },
+    cards: { page: 1, filters: {}, sort: null, order: null, rows: [] },
     reports: { page: 1, filters: {} },
     alarms: { page: 1, filters: {} },
     departments: [],
@@ -341,7 +341,12 @@
   // ---------------- 人员 ----------------
   async function loadEmployees() {
     const st = state.employees;
-    const data = await api('/api/employees', Object.assign({}, st.filters, { page: st.page }));
+    const params = Object.assign({}, st.filters, { page: st.page });
+    if (st.sort) {
+      params.sort = st.sort;
+      params.order = st.order;
+    }
+    const data = await api('/api/employees', params);
     st.rows = data.rows;
     $('#employees-meta').textContent = `共 ${fmtNum(data.total)} 人`;
     const tbody = $('#employees-body');
@@ -411,7 +416,12 @@
   // ---------------- 卡片 ----------------
   async function loadCards() {
     const st = state.cards;
-    const data = await api('/api/cards', Object.assign({}, st.filters, { page: st.page }));
+    const params = Object.assign({}, st.filters, { page: st.page });
+    if (st.sort) {
+      params.sort = st.sort;
+      params.order = st.order;
+    }
+    const data = await api('/api/cards', params);
     st.rows = data.rows;
     $('#cards-meta').textContent = `共 ${fmtNum(data.total)} 张`;
     const tbody = $('#cards-body');
@@ -970,6 +980,53 @@
     run(loaders[view]);
   }
 
+  function updateSortHeaders(tableId, st) {
+    for (const th of $$(`#${tableId} thead th[data-sort]`)) {
+      const active = st.sort === th.dataset.sort;
+      const label = th.dataset.label || th.textContent.trim();
+      const ind = th.querySelector('.sort-ind');
+      th.setAttribute('aria-sort', active ? (st.order === 'desc' ? 'descending' : 'ascending') : 'none');
+      th.classList.toggle('sorted', active);
+      if (ind) ind.textContent = active ? (st.order === 'desc' ? '▼' : '▲') : '↕';
+      th.title = active
+        ? `按${label}${st.order === 'desc' ? '降序' : '升序'}排列，点击${st.order === 'desc' ? '恢复默认排序' : '切换为降序'}`
+        : `点击按${label}升序排序`;
+    }
+  }
+
+  function wireSortableTable(tableId, stateKey, loader) {
+    const thead = document.querySelector(`#${tableId} thead`);
+    if (!thead) return;
+    const toggle = (th) => {
+      const st = state[stateKey];
+      if (st.sort !== th.dataset.sort) {
+        st.sort = th.dataset.sort;
+        st.order = 'asc';
+      } else if (st.order === 'asc') {
+        st.order = 'desc';
+      } else {
+        st.sort = null;
+        st.order = null;
+      }
+      st.page = 1;
+      updateSortHeaders(tableId, st);
+      run(loader);
+    };
+    thead.addEventListener('click', (e) => {
+      const th = e.target.closest('th[data-sort]');
+      if (!th) return;
+      e.preventDefault();
+      toggle(th);
+    });
+    thead.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const th = e.target.closest('th[data-sort]');
+      if (!th) return;
+      e.preventDefault();
+      toggle(th);
+    });
+  }
+
   function wireFilterForm(formId, stateKey, resetId, onReset) {
     const form = document.getElementById(formId);
     form.addEventListener('submit', (e) => {
@@ -997,6 +1054,10 @@
     wireFilterForm('events-form', 'events', 'events-reset');
     wireFilterForm('employees-form', 'employees', 'employees-reset');
     wireFilterForm('cards-form', 'cards', 'cards-reset');
+    wireSortableTable('employees-table', 'employees', loadEmployees);
+    wireSortableTable('cards-table', 'cards', loadCards);
+    updateSortHeaders('employees-table', state.employees);
+    updateSortHeaders('cards-table', state.cards);
     wireFilterForm('alarms-form', 'alarms', 'alarms-reset');
     wireFilterForm('reports-form', 'reports', 'reports-reset', applyDefaultReportFilters);
 

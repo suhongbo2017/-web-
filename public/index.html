@@ -179,10 +179,18 @@
           <span class="meta" id="employees-meta"></span>
         </div>
         <div class="table-wrap">
-          <table>
+          <table id="employees-table">
             <thead>
               <tr>
-                <th>工号</th><th>姓名</th><th>卡号</th><th>部门</th><th>职位</th><th>状态</th><th>登记日期</th><th>有效期至</th><th>操作</th>
+                <th data-sort="employeeCode" data-label="工号" aria-sort="none" title="点击按工号升序排序" tabindex="0">工号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="employeeName" data-label="姓名" aria-sort="none" title="点击按姓名升序排序" tabindex="0">姓名 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="cardNo" data-label="卡号" aria-sort="none" title="点击按卡号升序排序" tabindex="0">卡号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="deptName" data-label="部门" aria-sort="none" title="点击按部门升序排序" tabindex="0">部门 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="jobName" data-label="职位" aria-sort="none" title="点击按职位升序排序" tabindex="0">职位 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="state" data-label="状态" aria-sort="none" title="点击按状态升序排序" tabindex="0">状态 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="regDate" data-label="登记日期" aria-sort="none" title="点击按登记日期升序排序" tabindex="0">登记日期 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="endDate" data-label="有效期至" aria-sort="none" title="点击按有效期至升序排序" tabindex="0">有效期至 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody id="employees-body"></tbody>
@@ -225,10 +233,16 @@
           <span class="meta" id="cards-meta"></span>
         </div>
         <div class="table-wrap">
-          <table>
+          <table id="cards-table">
             <thead>
               <tr>
-                <th>卡号</th><th>持有人</th><th>工号</th><th>部门</th><th>状态</th><th>有效期至</th><th>操作</th>
+                <th data-sort="cardNo" data-label="卡号" aria-sort="none" title="点击按卡号升序排序" tabindex="0">卡号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="employeeName" data-label="持有人" aria-sort="none" title="点击按持有人升序排序" tabindex="0">持有人 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="employeeCode" data-label="工号" aria-sort="none" title="点击按工号升序排序" tabindex="0">工号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="deptName" data-label="部门" aria-sort="none" title="点击按部门升序排序" tabindex="0">部门 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="state" data-label="状态" aria-sort="none" title="点击按状态升序排序" tabindex="0">状态 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th data-sort="endDate" data-label="有效期至" aria-sort="none" title="点击按有效期至升序排序" tabindex="0">有效期至 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody id="cards-body"></tbody>

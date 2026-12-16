@@ -129,6 +129,46 @@ function getPaging(req) {
   const size = pageSize === null ? Math.min(DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE) : pageSize;
   return { page: p, pageSize: size, offset: (p - 1) * size };
 }
+function parseSort(req, fields, defaultExpr) {
+  const sortRaw = strParam(req, 'sort', 40);
+  const orderRaw = strParam(req, 'order', 8).toLowerCase();
+  if (orderRaw && orderRaw !== 'asc' && orderRaw !== 'desc') {
+    throw HttpError(400, 'order 参数无效（可选：asc/desc）');
+  }
+  const order = orderRaw || 'asc';
+  if (!sortRaw) return { expr: defaultExpr, order };
+  if (!Object.prototype.hasOwnProperty.call(fields, sortRaw)) {
+    throw HttpError(400, `sort 参数无效（可选：${Object.keys(fields).join('/')}）`);
+  }
+  return { expr: fields[sortRaw], order };
+}
+
+// 排序白名单：键为 API 字段名，值为固定 SQL 列/表达式；排序方向由 parseSort 校验后生成。
+const DEPT_SORT_EXPR =
+  "CASE WHEN d.DeptName IS NOT NULL AND d.DeptName <> N'' THEN d.DeptName " +
+  "WHEN e.DeptID IS NOT NULL AND e.DeptID <> 0 THEN N'部门#' + CAST(e.DeptID AS NVARCHAR(20)) " +
+  "ELSE N'未分配' END";
+const STATE_SORT_EXPR =
+  "CASE WHEN e.Deleted = 1 THEN N'已删除' WHEN e.EmpEnable = 0 THEN N'停用' " +
+  "WHEN ISNULL(e.isBlackCard, 0) = 1 THEN N'黑名单' ELSE N'正常' END";
+const EMPLOYEE_SORTS = {
+  employeeCode: 'e.EmployeeCode',
+  employeeName: 'e.EmployeeName',
+  cardNo: 'e.CardNo',
+  deptName: DEPT_SORT_EXPR,
+  jobName: "CASE WHEN j.JobName IS NOT NULL AND j.JobName <> N'' THEN j.JobName ELSE N'—' END",
+  state: STATE_SORT_EXPR,
+  regDate: 'e.RegDate',
+  endDate: 'e.EndDate'
+};
+const CARD_SORTS = {
+  cardNo: 'e.CardNo',
+  employeeName: 'e.EmployeeName',
+  employeeCode: 'e.EmployeeCode',
+  deptName: DEPT_SORT_EXPR,
+  state: STATE_SORT_EXPR,
+  endDate: 'e.EndDate'
+};
 
 function parseDateBound(value, name, isEnd) {
   if (!value) return null;
@@ -718,6 +758,9 @@ app.get('/api/employees', asyncHandler(async (req, res) => {
   if (dept !== null) where.push(`e.DeptID = ${add('dept', sql.Int, dept)}`);
   const st = getStatusFilter(req);
   where.push(...st.where);
+  const sort = parseSort(req, EMPLOYEE_SORTS, 'e.EmployeeID');
+  const sortDir = sort.order === 'desc' ? 'DESC' : 'ASC';
+  const outerDir = sort.order === 'desc' ? 'ASC' : 'DESC';
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   const countRows = await query(`SELECT COUNT(*) AS total FROM TEmployee e ${whereSql}`, params);
@@ -730,14 +773,15 @@ app.get('/api/employees', asyncHandler(async (req, res) => {
          e.EmployeeID, e.EmployeeCode, e.EmployeeName, e.CardNo, e.DeptID, e.JobID,
          e.EmpEnable, e.Deleted, e.Leave, e.isBlackCard, e.Status, e.Sex, e.Birthday,
          e.RegDate, e.EndDate, e.Note1,
-         d.DeptName, j.JobName
+         d.DeptName, j.JobName,
+         ${sort.expr} AS _sortKey
        FROM TEmployee e
        LEFT JOIN TDeptA d ON d.DeptID = e.DeptID
        LEFT JOIN TJob j ON j.JobID = e.JobID
        ${whereSql}
-       ORDER BY e.EmployeeID ASC
+       ORDER BY _sortKey ${sortDir}, e.EmployeeID ASC
      ) AS p
-     ORDER BY p.EmployeeID DESC`,
+     ORDER BY p._sortKey ${outerDir}, p.EmployeeID DESC`,
     params
   );
   rows.reverse();
@@ -790,6 +834,9 @@ app.get('/api/cards', asyncHandler(async (req, res) => {
   if (dept !== null) where.push(`e.DeptID = ${add('dept', sql.Int, dept)}`);
   const st = getStatusFilter(req);
   where.push(...st.where);
+  const sort = parseSort(req, CARD_SORTS, 'e.EmployeeID');
+  const sortDir = sort.order === 'desc' ? 'DESC' : 'ASC';
+  const outerDir = sort.order === 'desc' ? 'ASC' : 'DESC';
   const whereSql = `WHERE ${where.join(' AND ')}`;
 
   const countRows = await query(`SELECT COUNT(*) AS total FROM TEmployee e ${whereSql}`, params);
@@ -801,13 +848,14 @@ app.get('/api/cards', asyncHandler(async (req, res) => {
        SELECT TOP ${topN}
          e.EmployeeID, e.EmployeeCode, e.EmployeeName, e.CardNo, e.DeptID,
          e.EmpEnable, e.Deleted, e.isBlackCard, e.RegDate, e.EndDate,
-         d.DeptName
+         d.DeptName,
+         ${sort.expr} AS _sortKey
        FROM TEmployee e
        LEFT JOIN TDeptA d ON d.DeptID = e.DeptID
        ${whereSql}
-       ORDER BY e.EmployeeID ASC
+       ORDER BY _sortKey ${sortDir}, e.EmployeeID ASC
      ) AS p
-     ORDER BY p.EmployeeID DESC`,
+     ORDER BY p._sortKey ${outerDir}, p.EmployeeID DESC`,
     params
   );
   rows.reverse();

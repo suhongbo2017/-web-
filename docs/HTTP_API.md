@@ -192,8 +192,8 @@ curl -i -X POST 'http://127.0.0.1:8099/api/download/opendoor' \
 | 接口 | 参数 | 说明 |
 | --- | --- | --- |
 | `GET /api/meta` | — | 筛选项：`departments`、`jobs`、`doors`（含历史门）、`eventTypes`、`alarmTypes` |
-| `GET /api/employees` | `q`、`dept`、`status`、`page`、`pageSize` | 人员分页；新增返回 `jobId/jobName/sex/sexText/birthday/empEnable/blacklisted`；`status=blacklist` 仅未删除行 |
-| `GET /api/cards` | `q`、`dept`、`status`、`page`、`pageSize` | 卡片分页（来自 `TEmployee.CardNo`，新增 `dept` 筛选） |
+| `GET /api/employees` | `q`、`dept`、`status`、`sort`、`order`、`page`、`pageSize` | 人员分页；新增返回 `jobId/jobName/sex/sexText/birthday/empEnable/blacklisted`；`status=blacklist` 仅未删除行；支持排序白名单，默认 `EmployeeID ASC` |
+| `GET /api/cards` | `q`、`dept`、`status`、`sort`、`order`、`page`、`pageSize` | 卡片分页（来自 `TEmployee.CardNo`，新增 `dept` 筛选）；支持排序白名单，默认 `EmployeeID ASC` |
 | `GET /api/access-groups` | — | 权限组 `TACCESS` + 关联项 `TAccessItems`（含门名/控制器名） |
 | `GET /api/door-times` | `includeDeleted=0/1` | 门开放时段 `TDoorTime`；默认仅 `Deleted=0`；`frmTime/toTime` 返回 `HH:mm:ss`（库内日期为 1899-12-30，仅时间有意义） |
 | `GET /api/holidays` | — | 节假日 `THoliday` 列表（当前表 0 行） |
@@ -208,6 +208,26 @@ curl -i -X POST 'http://127.0.0.1:8099/api/download/opendoor' \
 - `door`：`doorId`、`doorName`、`total`、`inCount`、`outCount`、`otherCount`、`employeeCount`、`firstTime`、`lastTime`。
 
 筛选参数与 `/api/events` 一致：`from`/`to` 支持 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm[:ss]`（`T` 分隔也可），仅日期时 `to` 含当天 23:59:59；`q` 姓名/工号模糊匹配；`card` 卡号模糊匹配；`door`/`eventType` 精确匹配。日期/分组/分页参数非法返回 `400`。
+
+### 人员/卡片排序参数
+
+`/api/employees` 与 `/api/cards` 支持查询参数：
+
+- `sort`：排序字段，仅允许下列白名单键；映射到后端固定 SQL 列/表达式（关联部门/职位、状态展示列亦使用固定 `CASE` 表达式），不接受任意 SQL 片段。
+  - `GET /api/employees`：`employeeCode`、`employeeName`、`cardNo`、`deptName`、`jobName`、`state`、`regDate`、`endDate`。
+  - `GET /api/cards`：`cardNo`、`employeeName`、`employeeCode`、`deptName`、`state`、`endDate`。
+- `order`：`asc` 或 `desc`（大小写不敏感，默认 `asc`）。
+- 未传 `sort` 时保持默认 `EmployeeID ASC` 不变；仅传 `order` 时按该方向排序 `EmployeeID`。
+- 非法 `sort`（不在白名单、含空格/分号等注入串、重复参数）或非法 `order` 返回 `400`，响应 `{ "error": "..." }`；不会回退默认。
+- 排序与 `q`/`dept`/`status`/`page`/`pageSize` 组合生效；人员/卡片列表当前没有 CSV 导出接口。
+
+```bash
+curl 'http://127.0.0.1:8099/api/employees?sort=employeeName&order=asc&status=active&page=1'
+curl 'http://127.0.0.1:8099/api/cards?sort=cardNo&order=desc&page=2&pageSize=20'
+# 非法参数：400
+curl -i 'http://127.0.0.1:8099/api/employees?sort=employeeId'
+curl -i 'http://127.0.0.1:8099/api/cards?sort=cardNo&order=sideways'
+```
 
 ## 示例
 
