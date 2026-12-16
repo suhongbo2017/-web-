@@ -16,7 +16,7 @@
 | --- | --- |
 | 概览 | 人员数（正常/停用/删除）、卡片数、今日进出条数、最新事件时间、在线控制器数（库内 `Online` 字段）、门数量；最近 10 条进出记录 |
 | 进出记录 | 按时间范围、人员姓名/工号、卡号、门、事件类型筛选；倒序分页；照片列显示库内 `PhotoFileName`（文件缺失时仅列文件名）；按当前筛选导出 CSV |
-| 人员 | 按姓名/工号/卡号、部门、状态搜索分页；显示工号、姓名、卡号、部门、职位、状态、登记日期、有效期；支持新增（工号留空自动生成、卡号唯一性校验）、每行**编辑**（姓名/工号/卡号/部门/职位/性别/出生日期/有效期/备注）、**停用/启用**（`EmpEnable`）、**移入/移出黑名单**（`TEmployee.isBlackCard`）、软删除（确认框显示姓名/工号/卡号） |
+| 人员 | 按姓名/工号/卡号、部门、状态搜索分页；显示工号、姓名、卡号、部门、职位、状态、登记日期、有效期；支持新增（工号自动预填下一个可用号且必填可改、姓名可空、部门默认金恒晟科技、登记日期默认今天、有效期默认登记日期 +5 年、卡号唯一性校验）、每行**编辑**（姓名/工号/卡号/部门/职位/性别/出生日期/有效期/备注）、**停用/启用**（`EmpEnable`）、**移入/移出黑名单**（`TEmployee.isBlackCard`）、软删除（确认框显示姓名/工号/卡号） |
 | 卡片 | 卡号、持有人、工号、部门、状态、有效期；支持关键字/部门/状态筛选；每行支持**换卡/绑卡**与**解绑**（即修改 `TEmployee.CardNo`，重复 409） |
 | 报表 | 进出记录按时间范围/人员/卡号/门/事件类型筛选，支持**每日/每人/每门**汇总（记录数、进门/出门/其他、涉及人员/门数、最早/最晚时间），分页并可导出 CSV |
 | 报警 | 只读查询 `TAlarm`（时间范围/门/报警类型/关键字筛选 + 分页），报警类型名来自 `TEventType` |
@@ -45,6 +45,8 @@
 ├── lib/control-udp.js    # 旧软件 UDP 控制接口客户端（Config.ini 只读、端口检测、超时/重试/并发锁）
 ├── lib/control-download.js # 门禁数据下发（TControl/TUser/TEmployee 只读查询与三种数据命令）
 ├── test/control-download.test.js # 模拟 UDP 18005/18004 的下发接口测试（不触碰真实端口与数据）
+├── test/employee-defaults.test.js # 新增员工默认值单元测试（+5 年、2/29、表单必填属性）
+├── test/employee-create.test.js   # 新增员工真实写库集成测试（自建测试记录，验证后软删清理）
 ├── public/
 │   ├── index.html        # 中文界面
 │   ├── styles.css        # 深色主题样式
@@ -107,10 +109,11 @@ node server.js                        # 或 npm start
 | --- | --- | --- |
 | `GET /api/health` | GET | 数据库连通性检查（`readonly:false`、`readOnlyQuery:true`、`writeEndpoints` 白名单列表） |
 | `GET /api/overview` | GET | 概览统计（人员总数为未删除数，另列已删除数） |
-| `GET /api/meta` | GET | 筛选项：部门、职位、门（含历史门）、事件类型、报警类型 |
+| `GET /api/meta` | GET | 筛选项：部门、职位、门（含历史门）、事件类型、报警类型；另含新增员工默认值 `nextEmployeeCode`、`defaultDeptId`（按名称查「金恒晟科技」）、`defaultDeptName` |
 | `GET /api/events` | GET | 进出记录分页查询 |
 | `GET /api/events.csv` | GET | 按当前筛选导出 CSV（UTF-8 BOM，上限 50000 行，响应头 `X-Export-Rows` / `X-Export-Truncated`） |
 | `GET /api/employees` | GET | 人员分页查询（支持 `q`/`dept`/`status`/`sort`/`order`，默认 `EmployeeID` 升序；默认 `Deleted=0`，`status=deleted/all` 可查软删除行；含职位/性别/生日/启用/黑名单标记） |
+| `GET /api/employees/next-code` | GET | 只读取号：返回 `{ ok:true, nextEmployeeCode:"11273" }`（当前最大可转 int 纯数字工号 +1） |
 | `GET /api/cards` | GET | 卡片分页查询（支持 `q`/`dept`/`status`/`sort`/`order`，默认 `EmployeeID` 升序） |
 | `GET /api/doors` | GET | 门与控制器列表 |
 | `GET /api/departments` / `GET /api/jobs` | GET | 部门/职位字典列表（含员工引用计数） |
@@ -141,15 +144,22 @@ node server.js                        # 或 npm start
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `employeeName` | 是 | 姓名，最多 50 字符 |
-| `employeeCode` | 否 | 工号，最多 50 字符；留空按现有最大纯数字工号 +1 自动生成；与现有工号重复返回 409 |
+| `employeeName` | 否 | 姓名，最多 50 字符；可不传/传空，存空字符串 `''`（列表显示“—/ID”，日志与删除均兼容空名） |
+| `employeeCode` | 否（前端表单必填） | 工号，最多 50 字符。前端新增表单自动预填下一个可用工号并设 `required`（清空或纯空格提交被拦截）；后端未传/`null`/空字符串时在事务内按现有最大可转 int 纯数字工号（1–9 位数字）`+1` 自动生成（当前 11272 → 11273）；传入非空时照旧校验唯一性，重复返回 409 |
 | `cardNo` | 否 | 卡号，最多 50 字符；重复返回 409 并说明占用者 |
-| `deptId` | 否 | 部门 ID（`TDeptA.DeptID`），默认 0（未分配）；不存在返回 400 |
-| `regDate` | 否 | 登记日期 `YYYY-MM-DD`，默认今天 00:00:00 |
-| `endDate` | 否 | 有效期至 `YYYY-MM-DD`（存 23:59:59），默认 `regDate + 10 年 - 3 天` |
+| `deptId` | 否 | 部门 ID（`TDeptA.DeptID`）。**未传/`null`/空串** → 按名称查 `TDeptA.DeptName='金恒晟科技'` 得到 DeptID（不硬编码 ID；找不到返回 400）；**显式传 `0`** → 保留未分配；`>0` 必须存在于 `TDeptA`（400） |
+| `regDate` | 否 | 登记日期 `YYYY-MM-DD`，默认今天 00:00:00（前端默认填今天） |
+| `endDate` | 否 | 有效期至 `YYYY-MM-DD`（存 23:59:59），默认 `regDate + 5 年` 同月同日 23:59:59；登记日期为 2/29 且目标年非闰年时取 2/28。前端默认自动填“登记日期+5年”，修改登记日期且未手动改有效期时自动重算，用户可手动覆盖 |
 | `note` | 否 | 备注写入 `Note1`，最多 50 字符 |
 
-成功返回 `201`：`{ ok, employeeId, employeeCode, employeeName, cardNo, deptId, regDate, endDate, reusedDeletedRow, mode, log }`。若存在旧软件留下的软删除空白行（`Deleted=1 AND EmployeeCode='' AND EmployeeName=''`），会优先复用该行并沿用原 `EmployeeID`，否则自增插入。
+成功返回 `201`：`{ ok, employeeId, employeeCode, employeeName, cardNo, deptId, deptName, regDate, endDate, reusedDeletedRow, mode, log }`。若存在旧软件留下的软删除空白行（`Deleted=1 AND EmployeeCode='' AND EmployeeName=''`），会优先复用该行并沿用原 `EmployeeID`，否则自增插入。前端提交成功后刷新人员列表、概览数据与 `next-code`。
+
+取号接口示例：
+
+```bash
+curl 'http://127.0.0.1:8099/api/employees/next-code'
+# {"ok":true,"nextEmployeeCode":"11273"}
+```
 
 ### 删除员工 `DELETE /api/employees/:id`
 
@@ -157,7 +167,7 @@ node server.js                        # 或 npm start
 
 ### 编辑/状态/黑名单/卡片接口
 
-- `PUT /api/employees/:id`：请求体字段 `employeeName`、`employeeCode`、`cardNo`、`deptId`、`jobId`、`sex`（`0` 男 / `1` 女）、`birthday`（`YYYY-MM-DD`，空清空）、`endDate`（`YYYY-MM-DD` 存 `23:59:59`）、`note`（`Note1`）。未提供字段保持不变；无变化时返回 `changed:false` 且不写库。校验：姓名/工号最终非空、工号/卡号唯一（409）、部门/职位存在（400）、有效期不早于登记日期（400）、已删除员工 409。
+- `PUT /api/employees/:id`：请求体字段 `employeeName`、`employeeCode`、`cardNo`、`deptId`、`jobId`、`sex`（`0` 男 / `1` 女）、`birthday`（`YYYY-MM-DD`，空清空）、`endDate`（`YYYY-MM-DD` 存 `23:59:59`）、`note`（`Note1`）。未提供字段保持不变；无变化时返回 `changed:false` 且不写库。校验：工号最终非空（姓名可为空，空串可保存/清空）、工号/卡号唯一（409）、部门/职位存在（400）、有效期不早于登记日期（400）、已删除员工 409。
 - `POST /api/employees/:id/status`：`{ "enabled": true | false }`。停用对应旧软件“注销”：`EmpEnable=0` 写 `TLog Event='注销'`（`取消注销: True -> False`）；启用写 `Event='取消注销'`（`False -> True`）。
 - `POST /api/employees/:id/blacklist`：`{ "blacklisted": true | false }`。黑名单来源为 `TEmployee.isBlackCard`（已查证 `Blcklist` 为空表且无引用、`TEmployeeBlack` 不存在、`VEmployee` 直接读取 `TEmployee.isBlackCard`）；写 `TLog Event='黑名单'`。
 - `PUT /api/employees/:id/card`：`{ "cardNo": "..." }` 绑定/换卡，卡号重复 409（排除本人）；`DELETE /api/employees/:id/card` 解绑；均写 `TLog Event='编辑人员资料'`。
@@ -258,7 +268,7 @@ npm test
 
 ## 备份与恢复
 
-写库前使用 `sa` 执行完整备份。v3 写测试前已生成 `D:\PI\backup\axdata-before-v3-20261216.bak`（268,911,104 字节，`RESTORE VERIFYONLY` 通过）；v2 人员写测试前备份为 `D:\PI\backup\axdata-before-emp-write-20261215.bak`（268,386,816 字节）：
+写库前使用 `sa` 执行完整备份。**v4 新增员工默认值/校验改动写测试前已备份为 `D:\PI\backup\axdata-before-v4-20261216.bak`（269,238,784 字节，`RESTORE VERIFYONLY` 通过）**；v3 写测试前已生成 `D:\PI\backup\axdata-before-v3-20261216.bak`（268,911,104 字节，`RESTORE VERIFYONLY` 通过）；v2 人员写测试前备份为 `D:\PI\backup\axdata-before-emp-write-20261215.bak`（268,386,816 字节）：
 
 ```sql
 BACKUP DATABASE AXData TO DISK = 'D:\PI\backup\axdata-before-v3-<日期>.bak' WITH INIT;
@@ -274,6 +284,8 @@ ALTER DATABASE AXData SET MULTI_USER;
 ```
 
 ## 已知限制
+
+- **自动工号范围**：按现有最大可安全转 SQL `int` 的纯数字工号（1–9 位数字）`+1` 生成，避免库内 10 位纯数字串（如 `2323323232`）触发 `CAST AS int` 溢出；当前库 `11272` → `11273`。手动填写的工号仍允许任意 ≤50 字符并做唯一性校验。v4 写测试前后 `TEmployee` 真实未删除人员保持 891 行不变；因测试前库内没有可复用的软删空白行（软删除不物理删行，`EmployeeDelete` 触发器阻止 DELETE），测试/页面验证后留下 2 行空白软删除测试行（EmployeeID 892、893），后续新增员工会按既有语义优先复用。
 
 - **无登录鉴权**：默认仅监听 `127.0.0.1`，供本机使用；不要直接暴露到不可信网络。所有写接口同样无鉴权。
 - **不支持批量导入；数据下发仅三种命令**：支持单条人员新增/编辑/软删除/启停/黑名单/卡片变更与部门、职位维护；数据下发仅经旧软件官方 UDP 接口的 `DownloadCards`/`DownloadCard`/`Update`，不直接连接控制器，不提供开门/关门/锁门/报警等控制，且需旧软件启用 `Config.ini` 的 `[RUNCONFIG] ServerPort`。批量下发最多 50 张卡 × 10 台控制器（逐条串行，单条超时沿用 `control.timeoutMs`）；不提供批量导入人员。

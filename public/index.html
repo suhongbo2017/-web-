@@ -110,15 +110,15 @@
       <div class="panel create-panel" id="employee-create-panel" hidden>
         <div class="panel-head">
           <h2>新增员工</h2>
-          <span class="meta">写入 TEmployee 与 TLog；工号留空时按现有最大数字工号 +1 自动生成；卡号可选，重复会拒绝</span>
+          <span class="meta">写入 TEmployee 与 TLog；工号自动预填下一个可用号（必填可改，重复拒绝）；姓名可留空；部门默认金恒晟科技；有效期默认登记日期 +5 年</span>
         </div>
         <form class="filters" id="employee-create-form">
           <div class="filter-grid">
-            <label><span>姓名 <span class="req">*</span></span>
-              <input type="text" name="employeeName" maxlength="50" required placeholder="必填">
+            <label>姓名
+              <input type="text" name="employeeName" maxlength="50" placeholder="可留空">
             </label>
-            <label>工号
-              <input type="text" name="employeeCode" maxlength="50" placeholder="留空自动生成">
+            <label><span>工号 <span class="req">*</span></span>
+              <input type="text" name="employeeCode" maxlength="50" required placeholder="必填，自动预填下一个可用号">
             </label>
             <label>卡号
               <input type="text" name="cardNo" maxlength="50" placeholder="可空，不可重复">
@@ -141,7 +141,7 @@
           <div class="filter-actions">
             <button type="submit" class="btn primary" id="employee-create-submit">保存新增</button>
             <button type="button" class="btn" id="employee-create-cancel">取消</button>
-            <span class="hint">日期留空时按旧软件默认：登记日期=今天 00:00，有效期至=10 年后减 3 天 23:59:59。新增后可通过“编辑”设置职位、性别、出生日期等。</span>
+            <span class="hint">工号自动预填下一个可用号（必填，可手动修改，重复返回 409）；姓名可留空；部门默认「金恒晟科技」（可改选“未分配”）；登记日期默认今天 00:00，有效期至默认登记日期 +5 年同月同日 23:59:59（修改登记日期且未手动改有效期时自动重算，可手动覆盖；2/29 落到 2/28）。新增后可通过“编辑”设置职位、性别、出生日期等。</span>
           </div>
         </form>
       </div>
@@ -603,8 +603,8 @@
         <form id="employee-edit-form">
           <input type="hidden" name="employeeId">
           <div class="filter-grid">
-            <label><span>姓名 <span class="req">*</span></span>
-              <input type="text" name="employeeName" maxlength="50" required>
+            <label>姓名
+              <input type="text" name="employeeName" maxlength="50" placeholder="可留空">
             </label>
             <label><span>工号 <span class="req">*</span></span>
               <input type="text" name="employeeCode" maxlength="50" required>

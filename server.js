@@ -4,6 +4,8 @@ const path = require('path');
 const express = require('express');
 const { sql, query, closePool, config, dbInfo } = require('./lib/db');
 const {
+  DEFAULT_DEPT_NAME,
+  getNextEmployeeCode,
   createEmployee,
   deleteEmployeeById,
   updateEmployee,
@@ -607,7 +609,7 @@ app.get('/api/overview', asyncHandler(async (req, res) => {
 }));
 
 app.get('/api/meta', asyncHandler(async (req, res) => {
-  const [deptRows, jobRows, doors, eventDoorRows, typeRows, alarmTypeRows] = await Promise.all([
+  const [deptRows, jobRows, doors, eventDoorRows, typeRows, alarmTypeRows, nextEmployeeCode] = await Promise.all([
     query(`SELECT DeptID, DeptName FROM TDeptA ORDER BY DeptID`),
     query(`SELECT JobID, JobName FROM TJob ORDER BY JobID`),
     fetchDoors(),
@@ -621,8 +623,10 @@ app.get('/api/meta', asyncHandler(async (req, res) => {
       SELECT DISTINCT a.AlarmType, t.Event AS AlarmName
       FROM TAlarm a
       LEFT JOIN TEventType t ON t.EventID = a.AlarmType
-      ORDER BY a.AlarmType`)
+      ORDER BY a.AlarmType`),
+    getNextEmployeeCode()
   ]);
+  const defaultDept = deptRows.find((r) => r.DeptName === DEFAULT_DEPT_NAME);
 
   const known = new Set(doors.map((d) => d.doorId));
   const filterDoors = doors.map((d) => ({ doorId: d.doorId, name: d.name, historical: false }));
@@ -644,7 +648,10 @@ app.get('/api/meta', asyncHandler(async (req, res) => {
     alarmTypes: alarmTypeRows.map((r) => ({
       alarmType: r.AlarmType,
       name: r.AlarmName || `报警类型#${r.AlarmType}`
-    }))
+    })),
+    nextEmployeeCode,
+    defaultDeptId: defaultDept ? defaultDept.DeptID : null,
+    defaultDeptName: DEFAULT_DEPT_NAME
   });
 }));
 
@@ -741,6 +748,11 @@ app.get('/api/events.csv', asyncHandler(async (req, res) => {
   res.setHeader('X-Export-Rows', String(list.length));
   res.setHeader('X-Export-Truncated', truncated ? 'true' : 'false');
   res.send('\uFEFF' + lines.join('\r\n') + '\r\n');
+}));
+
+app.get('/api/employees/next-code', asyncHandler(async (req, res) => {
+  const nextEmployeeCode = await getNextEmployeeCode();
+  res.json({ ok: true, nextEmployeeCode });
 }));
 
 app.get('/api/employees', asyncHandler(async (req, res) => {

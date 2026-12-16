@@ -137,12 +137,12 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 - 触发器（均启用，`OBJECTPROPERTY(...,'ExecIsTriggerDisabled')=0`）：
   - `CheckEmpID`（`FOR INSERT,UPDATE`）：若 `EmpID` 为空则 `UPDATE TEmployee SET EmpID = NEWID()`；因此插入时 `EmpID` 可留 `NULL`，由触发器生成 GUID。
   - `EmployeeDelete`（`FOR DELETE`）：**无条件 `ROLLBACK`** — 禁止物理删除任何 `TEmployee` 行。
-- 现有取值规律（【确定】）：`ACCESSID` 全部为 `1`（All Access）；`pin` 为 `'0'`（621）/`''`（260）/`'123456'`（9）；`Status` 为 `1`（719）或 `NULL`（171）；`JobID` 多为 0；`DeptID` 0 表示未分配；`RegDate` 为日期 00:00:00，`EndDate` 为日期 23:59:59（新登记默认 `RegDate+10年-3天`）；`TimeStamp` 为最后修改时间。
+- 现有取值规律（【确定】）：`ACCESSID` 全部为 `1`（All Access）；`pin` 为 `'0'`（621）/`''`（260）/`'123456'`（9）；`Status` 为 `1`（719）或 `NULL`（171）；`JobID` 多为 0；`DeptID` 0 表示未分配；`RegDate` 为日期 00:00:00，`EndDate` 为日期 23:59:59（v4 起新登记默认 `RegDate+5年` 同月同日，2/29→2/28；历史行仍可见 `RegDate+10年-3天`）；`TimeStamp` 为最后修改时间。
 
 **编号生成（【确定】+【推断】）**：
 
 - `EmployeeID`：自增主键，插入后通过 `SCOPE_IDENTITY()` 取得新 ID（当前下一个为 891）。
-- `EmployeeCode`：旧软件按数字工号递增（最新记录 11255→11256→…→11272，非严格连续，存在 `10155-1`、`11229-3` 等手工格式；现有 3 个重复工号 `10495`/`10574`/`10575`）。本应用：工号留空时取 `MAX(CAST(EmployeeCode AS int)) WHERE EmployeeCode NOT LIKE '%[^0-9]%'` + 1；手工填写时拒绝与现有非空工号重复（409）。
+- `EmployeeCode`：旧软件按数字工号递增（最新记录 11255→11256→…→11272，非严格连续，存在 `10155-1`、`11229-3` 等手工格式；现有 3 个重复工号 `10495`/`10574`/`10575`）。本应用：工号未传/空串时在事务内（`UPDLOCK, HOLDLOCK`）取 `MAX(CAST(EmployeeCode AS int)) WHERE EmployeeCode NOT LIKE '%[^0-9]%' AND LEN(EmployeeCode) <= 9` + 1（当前最大 11272 → 下一个 11273；库内存在 10 位纯数字工号 `2323323232`，超出 SQL `int` 范围故不参与取号，避免 CAST 溢出）；手工填写时拒绝与现有非空工号重复（409）。`GET /api/employees/next-code` 与 `/api/meta` 返回同一个下一个工号供前端预填；前端新增表单把工号设为必填可改。
 
 **状态列含义（【确定】）**：
 
@@ -156,11 +156,11 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 - `TLog`（`LogID` 自增，`msg nvarchar(200)`）显示：删除后控制器下载记录为 `489工号: \r\n姓名: \r\n卡号:0 \r\n注销:是 \r\n删除:是`，即该行仍在 `TEmployee` 中且被置 `Deleted=1`/`EmpEnable=0`、清空工号/姓名/卡号；随后新员工新增时复用该空行并沿用原 `EmployeeID`（样本：`EmployeeID=489` 原为 10571 刘志琼，2026-11-14 删除，2026-12-15 新增 11272 黄岁成仍为 489）。本应用删除接口按此语义软删除（并额外清空 `pin`/`Birthday`/`JobID`/`DeptID`/`LeaveDate`/`Note1`），新增时优先复用 `Deleted=1 AND EmployeeCode='' AND EmployeeName=''` 的空行。
 - 本应用写 `TLog` 操作人固定 `UserCode='admin'`、`Computer=''`、`Result=1`，`msg` 截断至 200 字符，格式与旧软件一致；不写入 `TEmpDeleted`。
 
-**新增字段填充（本应用）**：`EmployeeCode`、`EmployeeName`、`CardNo`（空为 `''`）、`pin=''`、`EmpEnable=1`、`Sex=0`、`Birthday=RegDate`、`JobID=0`、`DeptID`（默认 0）、`RegDate`（默认当天 00:00）、`EndDate`（默认 `RegDate+10年-3天 23:59:59`）、`ACCESSID=1`、`Deleted=0`、`[Leave]=0`、`BeKQ=1`、`MapVisible=1`、`ShowCardNo=1`、`Note1`、`Status=NULL`、`isBlackCard=0`、`EmpID=NULL`（触发器生成 GUID）、`isVisitor=0`、`EmpStrategyID=0`、`TimeStamp=GETDATE()`。
+**新增字段填充（本应用，v4）**：`EmployeeCode`（自动生成或手工填写）、`EmployeeName`（可不填，存 `''`）、`CardNo`（空为 `''`）、`pin=''`、`EmpEnable=1`、`Sex=0`、`Birthday=RegDate`、`JobID=0`、`DeptID`（未传/`null` 按 `TDeptA.DeptName='金恒晟科技'` 查名称取 DeptID，找不到返回 400；显式传 `0` 为未分配）、`RegDate`（默认当天 00:00）、`EndDate`（默认 `RegDate+5年` 同月同日 `23:59:59`，2/29 落到非闰年取 2/28）、`ACCESSID=1`、`Deleted=0`、`[Leave]=0`、`BeKQ=1`、`MapVisible=1`、`ShowCardNo=1`、`Note1`、`Status=NULL`、`isBlackCard=0`、`EmpID=NULL`（触发器生成 GUID）、`isVisitor=0`、`EmpStrategyID=0`、`TimeStamp=GETDATE()`。
 
 ### 3.2.2 `TEmployee` 编辑/停用/黑名单/卡片语义（v3，2026-12-16 只读查证 + 备份后验证）
 
-- **编辑资料**（`PUT /api/employees/:id`）：可改 `EmployeeName`、`EmployeeCode`、`CardNo`、`DeptID`、`JobID`、`Sex`、`Birthday`、`EndDate`、`Note1`，刷新 `TimeStamp`；不改 `ACCESSID`/`Pin`/`Password`/照片等未确认字段。工号/卡号在事务内查重（排除本人；仅当字段实际变化时校验，避免阻塞库内已有 3 个历史重复工号行的其他字段编辑），重复返回 409。`TDeptA`/`TJob` 引用不存在返回 400。仅日期变化时 `Birthday` 存 `00:00:00`、`EndDate` 存 `23:59:59`；若只改其他字段则保留原日期时间部分。写 `TLog` `Event='编辑人员资料'`，格式与旧软件一致（`工号: 旧 -> 新`、`姓名: 旧 -> 新`、`卡号: 旧 -> 新`、`Sex: 男 -> 女`、`Birthday/EndDate/部门/职位/备注`，超过 200 字符截断）。
+- **编辑资料**（`PUT /api/employees/:id`）：可改 `EmployeeName`、`EmployeeCode`、`CardNo`、`DeptID`、`JobID`、`Sex`、`Birthday`、`EndDate`、`Note1`，刷新 `TimeStamp`；不改 `ACCESSID`/`Pin`/`Password`/照片等未确认字段。姓名可为空（可清空为 `''`），工号仍必须非空；工号/卡号在事务内查重（排除本人；仅当字段实际变化时校验，避免阻塞库内已有 3 个历史重复工号行的其他字段编辑），重复返回 409。`TDeptA`/`TJob` 引用不存在返回 400。仅日期变化时 `Birthday` 存 `00:00:00`、`EndDate` 存 `23:59:59`；若只改其他字段则保留原日期时间部分。写 `TLog` `Event='编辑人员资料'`，格式与旧软件一致（`工号: 旧 -> 新`、`姓名: 旧 -> 新`、`卡号: 旧 -> 新`、`Sex: 男 -> 女`、`Birthday/EndDate/部门/职位/备注`，超过 200 字符截断）。
 - **停用/启用**：对应 `EmpEnable`。旧软件日志 `Event='注销'`（`取消注销: True -> False`）表示从启用变为停用；`Event='取消注销'`（`False -> True`）表示恢复启用（样本 `EmployeeID=469 周红`、`10571 刘志琼`、`10011 朱小马`）。本应用 `POST /api/employees/:id/status` 写相同事件与文本。
 - **黑名单**：`TEmployee.isBlackCard=1` 为移入、`0` 为移出。查证依据：`TEmployee` 有 `isBlackCard` 列且默认 0；`VEmployee` 直接输出 `TEmployee.isBlackCard`；`Blcklist` 全表 0 行、无视图/过程引用；`TEmployeeBlack` 表不存在；旧软件表单 `Column/TFrmEmployeeBlack.json` 存在但无对应日志样本。因此本应用以 `TEmployee.isBlackCard` 为唯一读写来源，写 `TLog` `Event='黑名单'`（消息 `黑名单: False -> True`）。
 - **卡片绑定/换卡/解绑**：即修改/清空 `TEmployee.CardNo`。`CardNo` 无数据库唯一约束，应用在事务内查重（排除本人，空卡号不参与查重），重复 409；写 `TLog` `Event='编辑人员资料'`（`卡号: 旧 -> 新`）。
@@ -277,6 +277,8 @@ TDoor.ControlID    ──▶ TControl.ControlID               （门所属设备
 - v2 写操作：`POST /api/employees`、`DELETE /api/employees/:id`。
 - v3 白名单写操作：新增/编辑员工、停用/启用、黑名单、卡片绑卡/换卡/解绑、软删除员工、部门与职位新增/修改/删除；全部固定参数化 SQL、单事务、写 `TLog`。
 - v3 测试记录（均在备份后创建并清理）：测试部门 `测试_部门_v3`（DeptID=10）、测试职位 `测试_职位_v3`（JobID=3）、测试员工 `测试_可删_v3` / `测试_可删_ui`（均复用软删空行 EmployeeID=891，验证后软删清空并恢复原始空白软删行）；测试前后 `TEmployee`=891/软删 1、`TDeptA`=8、`TJob`=2、`TAlarm`=51,474，真实员工/配置未改动；`TLog` 新增 35 条测试审计记录（v3 只追加日志，`TEvent` 随旧软件写入或保持稳定）。
+- v4 写测试前备份：`D:\PI\backup\axdata-before-v4-20261216.bak`（`BACKUP DATABASE AXData ... WITH INIT`，269,238,784 字节，`RESTORE VERIFYONLY` 通过）。
+- v4 写测试/页面验证记录：写测试前 `TEmployee` 共 891 行（未删除 891、软删空白 0；EmployeeID 891 为在册人员 五大三/2323323232），`TDeptA`=8。通过 `npm test` 集成测试、curl 与无头 Chrome 页面提交自建测试员工（仅卡号/空姓名/默认部门/默认 +5 年/自动工号 11273、11274、手工工号、显式 deptId=0），全部验证后软删清空；真实人员行逐一快照比对零改动，未删除人数保持 891。因初始没有可复用的软删空白行，且 `EmployeeDelete` 触发器无条件 `ROLLBACK` 使软删除不减少行数，清理后留下 2 行空白软删测试行（EmployeeID 892、893），`TEmployee` 总行数 893（真实未删除 891 + 空白软删 2）；后续新增按既有语义优先复用这两行。
 - 其余查询仍走 `query()` 的单条 SELECT 只读白名单。
 
 ## 6. 数据特点与限制

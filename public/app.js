@@ -47,6 +47,18 @@
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   }
 
+  const DEFAULT_DEPT_NAME = '金恒晟科技';
+
+  function defaultEndDateStr(regDateStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(regDateStr || '').trim());
+    if (!m) return '';
+    const year = Number(m[1]) + 5;
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return `${year}-${pad2(month)}-${pad2(Math.min(day, lastDay))}`;
+  }
+
   function showError(msg) {
     const el = $('#alert');
     el.className = 'alert';
@@ -1348,37 +1360,112 @@
     // 人员新增
     const createPanel = $('#employee-create-panel');
     const createForm = $('#employee-create-form');
+    let createEndDateManual = false;
+
+    function setCreateDeptDefault() {
+      const sel = createForm.elements.deptId;
+      if (!sel) return true;
+      const meta = state.meta || {};
+      let defId = meta.defaultDeptId;
+      if (defId === null || defId === undefined) {
+        const found = (meta.departments || []).find((d) => d.name === DEFAULT_DEPT_NAME);
+        if (found) defId = found.deptId;
+      }
+      if (defId !== null && defId !== undefined &&
+          Array.from(sel.options).some((o) => o.value === String(defId))) {
+        sel.value = String(defId);
+        return true;
+      }
+      sel.value = '0';
+      return false;
+    }
+
+    async function refreshNextEmployeeCode() {
+      const codeInput = createForm.elements.employeeCode;
+      const before = codeInput ? codeInput.value : '';
+      const data = await api('/api/employees/next-code');
+      const code = data && data.nextEmployeeCode ? String(data.nextEmployeeCode) : '';
+      // 请求期间用户若已手动改/清空工号，不覆盖；打开/重置/提交后默认写入最新自动工号。
+      if (codeInput && codeInput.value === before) {
+        codeInput.value = code;
+        codeInput.setCustomValidity('');
+      }
+      return code;
+    }
+
+    async function initCreateFormDefaults() {
+      if (!state.meta) await loadMeta();
+      const today = localDateStr(new Date());
+      createForm.elements.regDate.value = today;
+      createForm.elements.endDate.value = defaultEndDateStr(today);
+      createEndDateManual = false;
+      const codeInput = createForm.elements.employeeCode;
+      if (codeInput) codeInput.setCustomValidity('');
+      if (!setCreateDeptDefault()) {
+        showError(`未找到默认部门「${DEFAULT_DEPT_NAME}」，请先维护部门字典或手动选择部门`);
+      }
+      try {
+        await refreshNextEmployeeCode();
+      } catch (err) {
+        showError('加载下一个工号失败：' + err.message);
+      }
+    }
+
+    function syncCreateEndDate() {
+      if (createEndDateManual) return;
+      createForm.elements.endDate.value = defaultEndDateStr(createForm.elements.regDate.value);
+    }
+    createForm.elements.regDate.addEventListener('input', syncCreateEndDate);
+    createForm.elements.regDate.addEventListener('change', syncCreateEndDate);
+    const markEndDateManual = () => { createEndDateManual = true; };
+    createForm.elements.endDate.addEventListener('input', markEndDateManual);
+    createForm.elements.endDate.addEventListener('change', markEndDateManual);
+    createForm.elements.employeeCode.addEventListener('input', (e) => {
+      e.target.setCustomValidity('');
+    });
+
     $('#employee-create-toggle').addEventListener('click', () => {
       createPanel.hidden = !createPanel.hidden;
       if (!createPanel.hidden) {
+        initCreateFormDefaults();
         const first = createForm.querySelector('input[name="employeeName"]');
         if (first) first.focus();
       }
     });
     $('#employee-create-cancel').addEventListener('click', () => {
       createForm.reset();
+      createEndDateManual = false;
       createPanel.hidden = true;
     });
     createForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      const codeInput = createForm.elements.employeeCode;
+      if (!codeInput.value.trim()) {
+        codeInput.setCustomValidity('工号不能为空');
+        codeInput.reportValidity();
+        return;
+      }
+      codeInput.setCustomValidity('');
       doAction('新增失败', async () => {
         const btn = $('#employee-create-submit');
         btn.disabled = true;
         try {
           const data = await apiSend('/api/employees', 'POST', readForm(createForm));
-          showNotice(`已新增员工 #${data.employeeId}（工号 ${data.employeeCode}，姓名 ${data.employeeName}）` +
+          showNotice(`已新增员工 #${data.employeeId}（工号 ${data.employeeCode}，姓名 ${data.employeeName || '（无姓名）'}）` +
             (data.reusedDeletedRow ? '，复用了软删除空行' : '') + `；${data.log || '已写 TLog'}`);
           createForm.reset();
           createPanel.hidden = true;
+          createEndDateManual = false;
+          const q = data.employeeName || '';
           const filterForm = document.getElementById('employees-form');
           if (filterForm) {
             filterForm.reset();
             const qInput = filterForm.querySelector('input[name="q"]');
-            if (qInput) qInput.value = data.employeeName;
+            if (qInput) qInput.value = q;
           }
-          state.employees.filters = { q: data.employeeName };
+          state.employees.filters = q ? { q } : {};
           state.employees.page = 1;
-          await loadEmployees();
+          await Promise.all([loadEmployees(), loadOverview(), refreshNextEmployeeCode()]);
         } finally {
           btn.disabled = false;
         }

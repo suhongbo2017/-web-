@@ -35,12 +35,64 @@
 | `TEmployee.EmpEnable` | `1`=启用，`0`=停用（旧软件“注销”，日志 `Event=注销/取消注销`，字段 `取消注销: True/False` 与 `EmpEnable` 同步） | `TLog` 样本与 `TEmployee` 对照 |
 | `TEmployee.Sex` | `0`=男，`1`=女（bit；旧软件 `Sex: 男/女` 日志与库值对照） | `TLog` `Event=Employee` 样本 |
 | `TEmployee.isBlackCard` | 黑名单标志，`1`=在黑名单；`Blcklist` 表为空且无任何视图/过程引用，`TEmployeeBlack` 表不存在，旧视图 `VEmployee` 直接返回 `TEmployee.isBlackCard` | `sysobjects`/`syscomments` 只读查证 |
-| `TEmployee.DeptID` | 部门，关联 `TDeptA.DeptID`；`0`=未分配 | 既有实现与库内数据 |
+| `TEmployee.DeptID` | 部门，关联 `TDeptA.DeptID`；`0`=未分配。新增员工未传部门时按名称查 `TDeptA.DeptName='金恒晟科技'` 取 DeptID；显式传 `0` 保持未分配 | 既有实现与库内数据 + v4 默认值约定 |
 | `TEmployee.JobID` | 职位，关联 `TJob.JobID`；`0`=未分配（当前真实员工均为 0） | 库内数据 |
 | `TEmployee.EndDate` | 有效期截止，按日期编辑后存 `YYYY-MM-DD 23:59:59`；若只改其他字段且日期未变，保留库内原时间 | 既有实现 + 本次约束 |
 | `TEmployee.Note1` | 备注，`nvarchar(50)` | 库表结构 |
 | `TDeptA` | 部门字典（`DeptID` IDENTITY）；**无软删除列**，未被 `TEmployee`/`TUserDept` 引用时允许物理删除 | 库表结构 |
 | `TJob` | 职位字典（`JobID` IDENTITY）；**无软删除列**，未被 `TEmployee` 引用时允许物理删除 | 库表结构 |
+
+## 人员新增与取号
+
+### `GET /api/employees/next-code`
+
+只读取号接口（无需写库）：返回下一个自动生成的工号。
+
+```json
+{ "ok": true, "nextEmployeeCode": "11273" }
+```
+
+- 取号规则：`TEmployee` 中纯数字且可安全转为 SQL `int` 的工号（1–9 位数字，≤999999999）取最大值 `+1`；当前库最大为 `11272`，故返回 `11273`。库内 10 位纯数字串（如 `2323323232`）不参与取号，避免 `CAST AS int` 溢出。
+- `GET /api/meta` 同时返回 `nextEmployeeCode`、`defaultDeptId`（按名称查「金恒晟科技」，找不到为 `null`）、`defaultDeptName`，供前端初始化新增表单。
+
+### `POST /api/employees`
+
+新增员工，写入 `TEmployee` + `TLog`（`Event='Employee'`），成功返回 `201`。前端新增表单会自动预填下一个工号并把工号设为必填、姓名非必填、默认选中「金恒晟科技」、默认登记日期=今天、有效期=登记日期+5 年。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `employeeName` | string | 否 | 姓名，最多 50 字符；未传/`null`/空串存 `''`；后端不再因缺姓名返回 400 |
+| `employeeCode` | string | 否（前端表单必填） | 工号，最多 50 字符。前端新增表单预填并设 `required`（清空/纯空格提交被浏览器/前端拦截）；后端未传、`null` 或空字符串时在事务内自动生成下一个升序工号；传入非空时照旧唯一校验，重复返回 `409` |
+| `cardNo` | string | 否 | 卡号，最多 50 字符；重复返回 `409` 并说明占用者（保留既有语义） |
+| `deptId` | int | 否 | 未传/`null`/空串 → 按名称查 `TDeptA.DeptName='金恒晟科技'` 的 DeptID（不硬编码 ID；名称不存在返回 `400`）；显式传 `0` → 保留未分配；`>0` 必须存在于 `TDeptA`（否则 `400`） |
+| `regDate` | string | 否 | 登记日期 `YYYY-MM-DD`，默认今天 00:00:00 |
+| `endDate` | string | 否 | 有效期至 `YYYY-MM-DD`（存当天 `23:59:59`），默认 `regDate + 5 年` 同月同日；登记日为 2/29 且目标年非闰年时取 2/28；必须晚于登记日期（`400`） |
+| `note` | string | 否 | 备注写入 `Note1`，最多 50 字符 |
+
+成功响应示例：
+
+```json
+{
+  "ok": true,
+  "employeeId": 892,
+  "employeeCode": "11273",
+  "employeeName": "",
+  "cardNo": null,
+  "deptId": 1,
+  "deptName": "金恒晟科技",
+  "regDate": "2026-12-16",
+  "endDate": "2031-12-16",
+  "note": null,
+  "reusedDeletedRow": true,
+  "mode": "reuse-soft-deleted-row",
+  "log": "已写入 TLog（Event=Employee）"
+}
+```
+
+- 若存在软删除空白行（`Deleted=1 AND EmployeeCode='' AND EmployeeName=''`），优先复用并沿用原 `EmployeeID`；否则 `INSERT` 自增。
+- 自动工号在事务内使用 `UPDLOCK, HOLDLOCK` 读取最大值，避免并发新增取到重复工号；手工工号重复返回 `409`。
+- 空姓名仍会正常写 `TLog`（`姓名: ` 为空），人员列表与事件列表显示为“—/ID/未匹配”，不会报错。
+- 前端提交成功后刷新人员列表、概览及 `next-code`。
 
 ## 人员编辑与状态
 
@@ -50,7 +102,7 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `employeeName` | string | 否（提供时非空） | 姓名，最多 50 字符；最终不能为空 |
+| `employeeName` | string | 否 | 姓名，最多 50 字符；可为空（未提供保持不变，`null`/空串清空为 `''`） |
 | `employeeCode` | string | 否（提供时非空） | 工号，最多 50 字符；最终不能为空；改动时校验唯一性（409） |
 | `cardNo` | string | 否 | 卡号，最多 50 字符；空=解绑；改动且非空时校验唯一性（409） |
 | `deptId` | int | 否 | `0`=未分配；`>0` 必须存在于 `TDeptA`（400） |
@@ -270,7 +322,8 @@ curl -i -X POST 'http://127.0.0.1:8099/api/download/opendoor' \
 
 | 接口 | 参数 | 说明 |
 | --- | --- | --- |
-| `GET /api/meta` | — | 筛选项：`departments`、`jobs`、`doors`（含历史门）、`eventTypes`、`alarmTypes` |
+| `GET /api/meta` | — | 筛选项：`departments`、`jobs`、`doors`（含历史门）、`eventTypes`、`alarmTypes`；另含 `nextEmployeeCode`、`defaultDeptId`、`defaultDeptName` |
+| `GET /api/employees/next-code` | — | 只读取下一个自动工号：`{ ok:true, nextEmployeeCode }` |
 | `GET /api/employees` | `q`、`dept`、`status`、`sort`、`order`、`page`、`pageSize` | 人员分页；新增返回 `jobId/jobName/sex/sexText/birthday/empEnable/blacklisted`；`status=blacklist` 仅未删除行；支持排序白名单，默认 `EmployeeID ASC` |
 | `GET /api/cards` | `q`、`dept`、`status`、`sort`、`order`、`page`、`pageSize` | 卡片分页（来自 `TEmployee.CardNo`，新增 `dept` 筛选）；支持排序白名单，默认 `EmployeeID ASC` |
 | `GET /api/access-groups` | — | 权限组 `TACCESS` + 关联项 `TAccessItems`（含门名/控制器名） |
