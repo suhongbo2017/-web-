@@ -21,7 +21,10 @@
   - `POST /api/jobs`
   - `PUT /api/jobs/:id`
   - `DELETE /api/jobs/:id`
-- 常见状态码：`400` 参数/格式/业务校验错误；`404` 记录不存在或未知接口；`405` 非白名单方法；`409` 唯一性冲突、状态冲突、记录已删除或部门/职位仍被引用；`500` 数据库/服务器错误（默认返回通用提示，写接口校验类错误返回具体原因）。
+  - `POST /api/download/all-cards`
+  - `POST /api/download/card`
+  - `POST /api/download/update`
+- 常见状态码：`400` 参数/格式/业务校验错误；`404` 记录不存在或未知接口；`405` 非白名单方法；`409` 唯一性冲突、状态冲突、记录已删除、部门/职位仍被引用或已有下发指令正在执行；`500` 数据库/服务器错误（默认返回通用提示，写接口校验类错误返回具体原因）；`502` 门禁软件返回失败/非法应答/等待应答超时；`503` 门禁软件控制接口未启用、应答端口被占用或缺少可用 `TUser` 账号。
 - `GET /api/health` 返回 `writeEndpoints` 当前白名单列表。
 
 ## 字段语义（与旧软件核对）
@@ -113,6 +116,76 @@
 | `POST /api/jobs` | 新增，请求体 `{ jobName, jobCode?, note? }`，`jobName` 必填 ≤200，`jobCode` ≤50，`note` ≤200；返回 `201` + `jobId`；重名 `409` |
 | `PUT /api/jobs/:id` | 修改，逻辑同部门；不存在 `404`，重名 `409` |
 | `DELETE /api/jobs/:id` | 被 `TEmployee.JobID` 引用返回 `409`；未引用则物理删除并写 `TLog` `Event='职位'`；不存在 `404` |
+
+## 门禁数据下发接口（需启用老软件 UDP 接口）
+
+仅实现旧软件官方“门禁软件控制接口”中的三种**数据**命令：`DownloadCards`、`DownloadCard`、`Update`。**不提供、不暴露 `OpenDoor`、`CloseDoor`、`LockDoor`、`SetAlarm` 等任何控制命令**；未知路径返回 `404`，非白名单方法返回 `405`。
+
+协议：UDP JSON 发送到旧软件 `Config.ini` 的 `[RUNCONFIG] ServerPort`（默认/示例 `8005`），应答由旧软件发回 `ServerPort-1`（示例 `8004`）；`Result=-1` 成功。发送 JSON 字段固定为 `Cmd`、`ControlID`、`Target`、`UserCode`、`UserID`（`DownloadCard` 额外 `Card`）。`ControlID` 来自 `TControl.ControlID`，`Target` 来自 `TControl.Name`（`ControlID=0` 时为空串），`UserCode`/`UserID` 来自 `TUser`（只读查询 `UserID`/`UserCode`/`UserName`，不读取/返回密码字段；可用 `config.json` 的 `control.userId`/`control.userCode` 覆盖，默认取第一行），`Card` 来自 `TEmployee.CardNo` 并校验存在且未删除。端口优先级：`ACCESS_CONTROL_PORT` 环境变量 > `config.json control.port` > `Config.ini [RUNCONFIG] ServerPort` > `8005`。
+
+### `GET /api/download/status`
+
+只读检测状态，不发送任何 UDP 指令。返回示例字段：
+
+- `enabled`：是否检测到目标端口 UDP 监听且应答端口（`ServerPort-1`）空闲。
+- `port`：`host`、`port`、`responsePort`、`source`（`config.ini`/`config`/`env`/`default`）、`timeoutMs`、`retries`、`retryDelayMs`。
+- `configIni`：`path`、`found`、`serverPort`、`error`（仅解析 `ServerPort`）。
+- `listening`：`detectionAvailable`、`targetListening`、`portListeners`、`responsePortInUse`、`responsePortListeners`。
+- `controllers`：`[{ controlId, name, enable, online }]`（来自 `TControl`）。
+- `accounts`：`[{ userId, userCode, userName }]`（不含密码字段）；`selectedAccount` / `accountError`。
+- `commands`：`["DownloadCards","DownloadCard","Update"]`。
+- `enableHint`：未启用时给出 `Config.ini` 启用步骤与端口占用提示。
+
+### `POST /api/download/all-cards`
+
+`DownloadCards`：向指定控制器下发全部卡。请求体只接受 `{ "controlId": 整数 }`（正整数，必须存在于 `TControl`；`0` 返回 `400`）。
+
+### `POST /api/download/card`
+
+`DownloadCard`：下发指定卡。请求体只接受 `{ "controlId": 整数, "cardNo": "数字串" }`。`controlId=0` 表示全部控制器（发送 `ControlID=0, Target=""`）；`cardNo` 为 1–50 位数字字符串，必须在 `TEmployee` 中存在且 `Deleted=0`，否则 `404`。
+
+### `POST /api/download/update`
+
+`Update`：更新指定控制器参数。请求体只接受 `{ "controlId": 整数 }`（正整数，必须存在于 `TControl`；`0` 返回 `400`）。
+
+### 响应与错误
+
+成功 `200`：
+
+```json
+{
+  "ok": true,
+  "cmd": "DownloadCards",
+  "target": "R",
+  "controlId": 8,
+  "result": -1,
+  "reply": { "UID": "", "Cmd": "DownloadCards", "Result": -1 },
+  "rawReply": "{\"UID\":\"\",\"Cmd\":\"DownloadCards\",\"Result\":-1}",
+  "elapsedMs": 15,
+  "attempts": 1,
+  "message": "下发成功（Result=-1）"
+}
+```
+
+下发失败（`Result != -1` / 非法应答 / 超时）返回 `502`，响应保留 `{ ok:false, cmd, target, result, reply, rawReply, elapsedMs, error, message }`；未启用或应答端口占用返回 `503`，包含 `hint`、`port`、`listening` 与启用步骤；请求体/校验错误 `400`，控制器/卡号不存在 `404`；并发下发进行中返回 `409`（`busy:true`，一次只允许一条指令）。所有下发接口默认 `timeoutMs=4000`、`retries=0`（可配置，不重复下发）。
+
+示例（测试/联调请使用模拟端口，避免误发真实控制器）：
+
+```bash
+curl 'http://127.0.0.1:8099/api/download/status'
+
+# 仅在旧软件已启用 ServerPort 后使用；以下为请求格式示例
+curl -X POST 'http://127.0.0.1:8099/api/download/all-cards' \
+  -H 'Content-Type: application/json' -d '{"controlId":8}'
+curl -X POST 'http://127.0.0.1:8099/api/download/card' \
+  -H 'Content-Type: application/json' -d '{"controlId":0,"cardNo":"12345678"}'
+curl -X POST 'http://127.0.0.1:8099/api/download/update' \
+  -H 'Content-Type: application/json' -d '{"controlId":8}'
+
+# 禁止的控制命令示例：返回 405（不暴露）
+curl -i -X POST 'http://127.0.0.1:8099/api/download/opendoor' \
+  -H 'Content-Type: application/json' -d '{}'
+```
 
 ## 只读查询接口
 

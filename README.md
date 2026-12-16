@@ -1,9 +1,9 @@
 # 门禁数据查询与人员管理
 
-一个对接现有门禁软件数据库（SQL Server 2000，库 `AXData`）的 Web 数据查询与维护应用。用于查询人员、卡片、门/控制器、进出记录、报警、权限组、开放时段/节假日与报表统计并导出 CSV，并支持**人员新增/编辑/软删除、停用/启用、黑名单、卡片绑定/换卡/解绑，以及部门/职位维护**（写 `TEmployee`、`TDeptA`、`TJob`、`TLog`）。
+一个对接现有门禁软件数据库（SQL Server 2000，库 `AXData`）的 Web 数据查询与维护应用。用于查询人员、卡片、门/控制器、进出记录、报警、权限组、开放时段/节假日与报表统计并导出 CSV，并支持**人员新增/编辑/软删除、停用/启用、黑名单、卡片绑定/换卡/解绑，以及部门/职位维护**（写 `TEmployee`、`TDeptA`、`TJob`、`TLog`）；另提供经旧软件官方 UDP 接口的**门禁数据下发**（仅 `DownloadCards`/`DownloadCard`/`Update` 三种数据命令）。
 
-- 不修改现有门禁软件（`D:\Program Files\access\`）的任何文件、配置或服务，不连接/修改门禁设备，不做设备下发，不调用旧软件。
-- 写接口全部白名单化（人员/卡片/部门/职位），写操作全部参数化且写在单个事务中并写 `TLog`；其余查询层仍只允许单条 SELECT，非白名单方法返回 `405`。
+- 不修改现有门禁软件（`D:\Program Files\access\`）的任何文件、配置或服务，不直接连接/修改门禁控制器；**数据下发仅通过旧软件官方 UDP 接口**（仅 `DownloadCards` / `DownloadCard` / `Update` 三种数据命令，不提供开门/关门/锁门/报警等控制），需操作者先在旧软件 `Config.ini` 的 `[RUNCONFIG]` 启用 `ServerPort` 并重启 `AccessMain`；本服务只读查询 `ServerPort`。
+- 写接口全部白名单化（人员/卡片/部门/职位维护 + 门禁数据下发），人员/部门/职位写操作全部参数化且写在单个事务中并写 `TLog`；其余查询层仍只允许单条 SELECT，非白名单方法返回 `405`。
 - 删除人员采用与旧软件一致的**软删除**（`Deleted=1`、`EmpEnable=0`、`isBlackCard=0`，清空工号/姓名/卡号等并写 `TLog`）；`TEmployee` 上有 `EmployeeDelete` DELETE 触发器会 `ROLLBACK`，不存在物理删除。
 - 部门/职位字典表（`TDeptA`/`TJob`）经查证**没有软删除列**：仅允许在未被员工/用户引用时物理删除（引用中返回 `409`），并写 `TLog`。
 - 无 CDN 依赖，前端静态资源全部本地提供，可离线使用。
@@ -23,7 +23,7 @@
 | 权限组 | 只读展示 `TACCESS` 与 `TAccessItems`（权限组关联的门/控制器） |
 | 时段 / 节假日 | 只读展示 `TDoorTime`（可勾选显示 `Deleted=1` 的 30 条历史时段）与 `THoliday`（当前 0 行） |
 | 部门 / 职位 | 维护 `TDeptA`/`TJob`：新增、改名/编码/备注、删除（被引用返回 409；未引用物理删除并写 `TLog`） |
-| 门 / 设备 | 门列表（名称、所属控制器、IP:端口、启用、在线、反潜、最后更新）与控制器列表（序列号、类型、IP:端口、启用、在线、最后更新时间） |
+| 门 / 设备 | 门列表（名称、所属控制器、IP:端口、启用、在线、反潜、最后更新）与控制器列表（序列号、类型、IP:端口、启用、在线、最后更新时间）；**门禁数据下发**（仅 `DownloadCards` / `DownloadCard` / `Update`，二次确认、等待/结果/错误提示；未启用时显示启用步骤） |
 
 ## 技术栈
 
@@ -42,6 +42,9 @@
 ├── lib/write-utils.js    # 写模块共用工具（参数解析、日期、TLog 写入）
 ├── lib/employee-write.js # 人员新增/编辑/软删除/状态/黑名单/卡片白名单参数化 SQL
 ├── lib/dict-write.js     # 部门 TDeptA / 职位 TJob 白名单参数化 SQL
+├── lib/control-udp.js    # 旧软件 UDP 控制接口客户端（Config.ini 只读、端口检测、超时/重试/并发锁）
+├── lib/control-download.js # 门禁数据下发（TControl/TUser/TEmployee 只读查询与三种数据命令）
+├── test/control-download.test.js # 模拟 UDP 18005/18004 的下发接口测试（不触碰真实端口与数据）
 ├── public/
 │   ├── index.html        # 中文界面
 │   ├── styles.css        # 深色主题样式
@@ -85,12 +88,20 @@ node server.js                        # 或 npm start
 | `query.defaultPageSize` | 默认每页条数 | `50` |
 | `query.maxPageSize` | 每页最大条数 | `200` |
 | `export.maxRows` | CSV 单次导出上限 | `50000` |
+| `control.host` | 旧软件 UDP 控制接口目标地址（不直接连控制器） | 默认 `127.0.0.1` |
+| `control.port` | 可选：显式覆盖 UDP 控制端口；未设置时读旧软件 `Config.ini` 的 `[RUNCONFIG] ServerPort`，再缺省用 `8005` | `18005`（仅测试）/默认 `8005` |
+| `control.bindHost` | 本机接收应答（`ServerPort-1`）绑定的地址 | 默认 `0.0.0.0` |
+| `control.timeoutMs` | 单次等待应答超时（毫秒） | 默认 `4000`（范围 300–30000） |
+| `control.retries` | 发送超时后的重试次数（默认 0，避免重复下发） | 默认 `0`（范围 0–5） |
+| `control.retryDelayMs` | 重试间隔（毫秒） | 默认 `200` |
+| `control.configIniPath` | 旧软件 `Config.ini` 路径（只读，仅解析 `[RUNCONFIG] ServerPort`） | 默认 `D:\Program Files\access\智能门禁管理系统\Config.ini` |
+| `control.userId` / `control.userCode` | 可选：指定下发使用的 `TUser` 账号；不设置时取 `TUser` 第一行 | 当前库为 `1` / `admin` |
 
-也可用环境变量 `ACCESS_CONFIG` 指定其它配置文件路径。
+也可用环境变量 `ACCESS_CONFIG` 指定其它配置文件路径。数据下发还支持测试/运维覆盖：`ACCESS_CONTROL_PORT`、`ACCESS_CONTROL_HOST`、`ACCESS_CONTROL_BIND_HOST`、`ACCESS_CONTROL_TIMEOUT_MS`、`ACCESS_CONTROL_RETRIES`、`ACCESS_CONTROL_RETRY_DELAY_MS`、`ACCESS_CONTROL_CONFIG_INI`（优先级：环境变量 > `config.json` 的 `control.port` > `Config.ini [RUNCONFIG] ServerPort` > 默认 `8005`）。`TUser` 仅查询 `UserID`/`UserCode`/`UserName`，不查询、不返回、不记录密码字段。
 
 ## API
 
-除下表白名单写接口（人员/卡片/部门/职位）外，其余非 GET/HEAD 方法返回 `405`；响应均带 `Cache-Control: no-store`。新接口字段与错误码明细见 [`docs/HTTP_API.md`](docs/HTTP_API.md)。
+除下表白名单写接口（人员/卡片/部门/职位维护、门禁数据下发）外，其余非 GET/HEAD 方法返回 `405`；响应均带 `Cache-Control: no-store`。新接口字段与错误码明细见 [`docs/HTTP_API.md`](docs/HTTP_API.md)。
 
 | 接口 | 方法 | 说明 |
 | --- | --- | --- |
@@ -118,6 +129,10 @@ node server.js                        # 或 npm start
 | `DELETE /api/employees/:id` | DELETE | 软删除员工（按旧软件语义置 `Deleted=1`/`EmpEnable=0`/`isBlackCard=0`、清空工号/姓名/卡号 + 写 2 条 `TLog`） |
 | `POST/PUT/DELETE /api/departments[/:id]` | 写 | 部门新增/改名/删除（TDeptA 无软删除列；被引用返回 409，未引用物理删除并写 `TLog`） |
 | `POST/PUT/DELETE /api/jobs[/:id]` | 写 | 职位新增/改名/删除（TJob 无软删除列；被引用返回 409，未引用物理删除并写 `TLog`） |
+| `GET /api/download/status` | GET | 门禁软件 UDP 接口状态（目标/应答端口、监听检测、配置来源、控制器列表、`TUser` 脱敏账号摘要、启用提示） |
+| `POST /api/download/all-cards` | POST | `DownloadCards`：向指定控制器下发全部卡，请求体仅 `{controlId}`（正整数） |
+| `POST /api/download/card` | POST | `DownloadCard`：下发指定卡，请求体仅 `{controlId, cardNo}`（`controlId=0` 表示全部控制器，`cardNo` 数字串） |
+| `POST /api/download/update` | POST | `Update`：更新指定控制器参数，请求体仅 `{controlId}`（正整数） |
 
 ### 新增员工 `POST /api/employees`
 
@@ -165,20 +180,76 @@ curl 'http://127.0.0.1:8099/api/events?from=2026-12-15&to=2026-12-15&pageSize=20
 curl -OJ 'http://127.0.0.1:8099/api/events.csv?door=9&eventType=11'
 ```
 
+## 数据下发（需启用老软件 UDP 接口）
+
+仅实现旧软件（`AccessMain.exe`，C/S 单机版）官方“门禁软件控制接口”中的数据下发，**不提供、不暴露开门/关门/锁门/报警等任何控制命令**。接口文档：<http://www.menjin.net/development/>。
+
+### 协议与实现
+
+- 传输：UDP JSON，发送到旧软件监听端口（`Config.ini` 的 `[RUNCONFIG] ServerPort`，标准示例 `8005`）；旧软件把应答发回发送端口 `ServerPort-1`（示例 `8004`）。
+- 发送字段：`Cmd`、`ControlID`（`TControl.ControlID`）、`Target`（`TControl.Name`，`ControlID=0` 时为空串）、`UserCode`（`TUser.UserCode`）、`UserID`（`TUser.UserID`）；`DownloadCard` 额外带 `Card`（`TEmployee.CardNo`）。
+- 应答示例：`{"UID":"","Cmd":"DownloadCards","Result":-1}`；`Result=-1` 为成功，其它结果/非法 JSON/超时均按失败返回原始应答或错误原因。
+- 仅三种命令：
+
+| 命令 | API | 说明 |
+| --- | --- | --- |
+| `DownloadCards` | `POST /api/download/all-cards` | 下发全部卡到指定控制器（必须具体 `controlId > 0`） |
+| `DownloadCard` | `POST /api/download/card` | 下发指定卡；`controlId=0` 表示全部控制器（`Target=""`）；卡号必须在 `TEmployee` 中存在且未删除 |
+| `Update` | `POST /api/download/update` | 更新指定控制器参数（必须具体 `controlId > 0`） |
+
+- 页面“门 / 设备”中每个控制器行提供“下发全部卡”“更新参数”；“全部控制器”按钮按控制器列表**逐台顺序**发送上述已文档化的单控制器命令（不向 `DownloadCards`/`Update` 传未文档化的 `ControlID=0`）；“下发指定卡”表单可选全部控制器或单台控制器。所有操作均有二次确认，明确提示“将向实体控制器下发数据”。
+- 发送前检测目标端口监听与应答端口占用；未启用返回 `503` 与启用步骤；等待应答超时返回 `502`（默认 `timeoutMs=4000`、`retries=0` 不重试，避免重复下发）；并发下发返回 `409`（进程内互斥锁，一次只发一条）。
+- 旧软件未监听/未配置时返回明确错误：`门禁软件控制接口未启用：未检测到 UDP 监听 ...`，并提示在旧软件 `Config.ini` 的 `[RUNCONFIG]` 设置 `ServerPort=8005` 后重启 `AccessMain`。
+- 本服务不修改旧软件任何文件（只读解析 `Config.ini` 的 `ServerPort`），不重启 `AccessMain`，不直接连接控制器 IP。
+
+### 启用步骤（需我方/负责人操作旧软件）
+
+1. 备份旧软件 `D:\Program Files\access\智能门禁管理系统\Config.ini`（例如复制为 `Config.ini.bak`）。
+2. 在旧软件中修改 `[RUNCONFIG]`，增加或修改 `ServerPort=8005`（如该节已有其它值，按 8005 调整；本服务动态读取，无需重启 Web 服务）。
+3. 保存后**重启旧软件 `AccessMain`**（本服务不会执行该操作），使 UDP 监听生效。
+4. 检查监听与应答端口：`netstat -ano -p UDP | findstr :8005` 应看到 `AccessMain` 监听，且本机 `8004` 未被占用；访问 `GET /api/download/status` 应显示 `enabled:true`、`listening.targetListening:true`。
+5. 在“门 / 设备”页面先确认状态为“UDP 接口已就绪”，再逐项确认下发；建议先在测试控制器/单张卡上验证。
+
+**当前环境实测（2026-12-16）**：`Config.ini` 的 `[RUNCONFIG]` 已有 `ServerPort=8002`（探查时曾观察到 `AccessMain` 监听 `10.10.0.2:8002`）；本服务默认目标为 `127.0.0.1:8002`（未监听），因此状态为“未启用”并返回 503，**未向真实旧软件或控制器发送任何指令**。若按标准 `8005` 启用，请按上面步骤将 `ServerPort` 改为 `8005` 并重启 `AccessMain`；不要把 `control.host` 指向 `10.10.0.2` 除非确认要使用该端口且已完成启用与评估。
+
+### 回滚
+
+1. 停止使用页面下发；如需彻底关闭接口，用备份恢复 `Config.ini`（或删除/恢复 `[RUNCONFIG] ServerPort` 原值），重启 `AccessMain`。
+2. `GET /api/download/status` 应恢复 `enabled:false`，此后下发请求返回 `503` 且不会发送 UDP 数据。
+3. 回滚只影响控制接口开关，**不会撤回已经写入控制器的数据**；如需恢复控制器内卡/参数，使用旧软件官方“下载卡数据/更新参数”功能按数据库重新下发。
+4. 如需移除本功能，可回退本应用代码提交；不会影响数据库与旧软件文件。
+
+### 风险与边界
+
+- 下发会真实写入实体控制器（卡/参数），可能覆盖控制器内既有数据；无登录鉴权的本应用只应监听 `127.0.0.1` 或可信内网。
+- 默认不重试、并发互斥，避免重复下发；超时 `502` 时旧软件可能已执行，请先在旧软件/控制器侧确认再重试。
+- `TUser` 只读取 `UserID`/`UserCode`/`UserName`，不读取/暴露/记录密码字段；日志不输出账号密码。
+- 边界：`DownloadCards`/`Update` 仅支持具体控制器；`ControlID=0` 仅在官方文档明确支持的 `DownloadCard` 中使用。
+- 真实设备下发需等旧软件启用 `8005` 后再实测；当前测试均通过本机模拟 UDP（`18005/18004`）完成。
+
+### 测试
+
+```bash
+npm test
+```
+
+测试在临时配置中绑定本机 `18005/18004` 模拟旧软件，验证三种命令 JSON 字段、`Result=-1` 成功、失败/超时/重试、503 未启用、400/404/405 校验、并发锁与状态接口；不触碰真实 `8004/8005/8002`，不修改真实员工、`config.json` 或 `Config.ini`（需要本地 `config.json` 提供只读数据库连接）。
+
 ## 只读保护与写库边界
 
 1. **SQL 白名单封装**：`lib/db.js` 的 `query()` 在发送前调用 `assertReadOnly()`：
    - 必须以 `SELECT` 开头；
    - 拒绝多语句（`;`）与 SQL 注释（`--`、`/* */`）；
    - 拒绝包含写/管理关键字的语句：`insert`、`update`、`delete`、`drop`、`exec`、`execute`、`alter`、`create`、`truncate`、`merge`、`grant`、`revoke`、`deny`、`into`、`backup`、`restore`、`shutdown`、`kill`、`bulk`、`dbcc`、`waitfor`、`openrowset`、`opendatasource`、`openquery`、`writetext`、`updatetext`、`readtext` 以及 `sp_`/`xp_` 前缀过程。
-2. **白名单写接口**：HTTP 层仅放行人员/卡片/部门/职位维护路由（`POST/PUT/DELETE` 白名单见 `server.js` 的 `WRITE_ROUTES` 与 `/api/health` 的 `writeEndpoints`），其它非 GET/HEAD 方法返回 `405`；写 SQL 集中在 `lib/employee-write.js`、`lib/dict-write.js`，均为固定参数化语句，不接受任意 SQL。
+2. **白名单写接口**：HTTP 层仅放行人员/卡片/部门/职位维护与门禁数据下发路由（`POST/PUT/DELETE` 白名单见 `server.js` 的 `WRITE_ROUTES` 与 `/api/health` 的 `writeEndpoints`），其它非 GET/HEAD 方法返回 `405`；写 SQL 集中在 `lib/employee-write.js`、`lib/dict-write.js`，均为固定参数化语句，不接受任意 SQL。数据下发仅允许 `POST /api/download/all-cards`、`/api/download/card`、`/api/download/update`，内部命令白名单固定为 `DownloadCards`/`DownloadCard`/`Update`。
 3. **参数化查询**：所有用户输入通过 `request.input()` 绑定，不拼接进 SQL 文本（分页的 `TOP` 数字经严格整数校验后插值）。
-4. **不碰现有软件与设备**：不读写 `D:\Program Files\access\` 下任何文件/配置，不启动/停止其服务；不连接门禁控制器，不向设备下发权限/卡片。
-5. **凭据保护**：数据库连接配置只保存在本地 `config.json`（gitignored）；启动日志只输出地址、端口、库名，操作日志只记录动作与员工字段，不输出账号/密码；500 错误默认返回通用提示，写接口显式校验错误返回具体原因（如工号/卡号重复、SQL 错误信息）。
+4. **不碰现有软件与设备**：不写 `D:\Program Files\access\` 下任何文件/配置（仅只读解析 `Config.ini` 的 `[RUNCONFIG] ServerPort`），不启动/停止/重启其服务；不直接连接门禁控制器 IP；数据下发仅经旧软件官方 UDP 接口，且只有 `DownloadCards`/`DownloadCard`/`Update` 三种数据命令，无开门等控制。
+5. **凭据保护**：数据库连接配置只保存在本地 `config.json`（gitignored）；启动日志只输出地址、端口、库名，操作日志只记录动作与员工字段，不输出账号/密码；`TUser` 仅查询 `UserID`/`UserCode`/`UserName`，不读取/输出 `UserPassWord`；500 错误默认返回通用提示，写接口显式校验错误返回具体原因（如工号/卡号重复、SQL 错误信息）。
 6. **权限与风险提示**：
    - 本应用**没有登录鉴权**，只应监听 `127.0.0.1` 或可信内网；任何能访问该端口的人都可以新增/编辑/删除人员，修改部门/职位。
    - 应用沿用 `sa` 账号；若运维允许，建议为查询单独建只读账号，写库接口使用最小权限账号（`TEmployee`/`TDeptA`/`TJob`/`TLog` 所需 SELECT/INSERT/UPDATE/DELETE）。
-   - 删除是软删除：记录保留在 `TEmployee`（`Deleted=1`，工号/姓名/卡号等清空）并写入 `TLog`；旧软件下次“下载人员”时可能重新触发设备同步，**本应用不操作设备、不调用旧软件**。部门/职位未引用时物理删除。
+   - 删除是软删除：记录保留在 `TEmployee`（`Deleted=1`，工号/姓名/卡号等清空）并写入 `TLog`；旧软件下次“下载人员”时可能重新触发设备同步，**本应用不直接操作设备、不调用旧软件**。部门/职位未引用时物理删除。
+   - 数据下发需手动触发并经二次确认，会真实写入实体控制器；未启用 `ServerPort` 时返回 `503` 且不会发送任何 UDP 数据。
    - 写库前请先备份，见下节。
 
 ## 备份与恢复
@@ -201,7 +272,8 @@ ALTER DATABASE AXData SET MULTI_USER;
 ## 已知限制
 
 - **无登录鉴权**：默认仅监听 `127.0.0.1`，供本机使用；不要直接暴露到不可信网络。所有写接口同样无鉴权。
-- **不支持批量导入、不改设备**：仅支持单条人员新增/编辑/软删除/启停/黑名单/卡片变更与部门、职位维护；不连接控制器、不做设备下发。
+- **不支持批量导入；数据下发仅三种命令**：支持单条人员新增/编辑/软删除/启停/黑名单/卡片变更与部门、职位维护；数据下发仅经旧软件官方 UDP 接口的 `DownloadCards`/`DownloadCard`/`Update`，不直接连接控制器，不提供开门/关门/锁门/报警等控制，且需旧软件启用 `Config.ini` 的 `[RUNCONFIG] ServerPort`。
+- **真实设备下发未实测**：当前真实环境 `Config.ini` 为 `ServerPort=8002`（本服务默认目标 `127.0.0.1:8002` 未监听，状态为未启用）；所有下发逻辑通过本机模拟 UDP `18005/18004` 验证，真实控制器下发需旧软件启用 `8005` 后再实测。
 - **删除后会留下空白软删行**：与旧软件一致，`Deleted=1` 行保留在 `TEmployee`，新增时可复用；`EmployeeDelete` 触发器禁止物理删除。
 - **部门/职位无软删除列**：`TDeptA`、`TJob` 实际表结构只有名称/编码/备注等列，没有 `Deleted`；实现为引用检查后的物理删除（被员工引用返回 409），不做伪造软删。
 - **黑名单来源**：使用 `TEmployee.isBlackCard`；`Blcklist` 表为 0 行且无业务视图/过程引用，`TEmployeeBlack` 表不存在；`ACSBlacklist` 为空表。

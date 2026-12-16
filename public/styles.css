@@ -382,3 +382,81 @@ td.wrap { white-space: normal; }
   main { padding: 14px 12px 26px; }
   .stat .value { font-size: 24px; }
 }
+
+.download-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-soft);
+  font-size: 13px;
+}
+.download-hint {
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fde68a;
+  border-radius: 10px;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.download-hint[hidden] { display: none; }
+.download-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 18px;
+  margin-bottom: 12px;
+}
+.download-all-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.download-card-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+}
+.download-card-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.download-card-form input,
+.download-card-form select {
+  width: auto;
+  min-width: 160px;
+}
+.download-result {
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 13px;
+}
+.download-result[hidden] { display: none; }
+.download-result.dl-ok {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.1);
+}
+.download-result.dl-bad {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.12);
+}
+.download-result.dl-wait { border-color: rgba(56, 189, 248, 0.4); }
+.download-result code {
+  font-family: var(--mono);
+  font-size: 12px;
+  word-break: break-all;
+}

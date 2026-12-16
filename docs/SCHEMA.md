@@ -225,7 +225,7 @@ SQL Server 2000 不支持 `sys.objects` / `sys.indexes` / `OFFSET FETCH`，结�
 - `TLog`（72,952 行，v3 测试后 73,157）：`LogID`、`LogDateTime`、`UserCode`、`Event`、`msg`、`Result`、`Computer`，软件与本应用写操作日志（本应用不提供通用日志页）。
 - `TAlarm`（51,404 行，13 列）：`EventID`(PK, IDENTITY)、`EventTime`、`DoorID`、`ControlID`、`AlarmType`(smallint)、`Modify`、`UserID`、`ArFormTime`、`PhotoFileName`、`VideoFile1/2`、`Note`、`SaveTimeStamp`。现有 51,474 行 `AlarmType` 全为 `59`（`TEventType.Event='出门按钮打开'`，`Alarm=true`）；`DoorID` 1–6 为历史门。本应用只读展示（`GET /api/alarms`）。
 - `THoliday`（0 行，8 列）：`HolidayID`(PK, IDENTITY)、`HolidayName`、`HolidayNote`、`FrmTime`、`ToTime`、`Group`、`ISEnableKQ`、`ISEnableAC`。本应用只读展示空表（`GET /api/holidays`）。
-- `TUser`（1 行）：`UserID`、`UserCode`、`UserName`、`UserPassWord` 等软件登录账号，本应用不查询、不暴露。
+- `TUser`（1 行）：`UserID`、`UserCode`、`UserName`、`UserPassWord` 等软件登录账号。数据下发仅只读查询 `UserID`、`UserCode`、`UserName` 三列用于官方 UDP 接口账号字段（默认取第一行，可用 `config.json` 的 `control.userId`/`control.userCode` 覆盖）；**不查询、不返回、不记录 `UserPassWord`**。
 
 ## 4. 表间关系（本应用使用）
 

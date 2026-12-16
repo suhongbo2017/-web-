@@ -11,7 +11,10 @@
     alarms: { page: 1, filters: {} },
     departments: [],
     jobs: [],
-    doortimeIncludeDeleted: false
+    doortimeIncludeDeleted: false,
+    controls: [],
+    downloadStatus: null,
+    downloadBusy: false
   };
 
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -80,7 +83,12 @@
     });
     let data = null;
     try { data = await res.json(); } catch (err) { /* ignore */ }
-    if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ('HTTP ' + res.status));
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
     return data;
   }
 
@@ -710,11 +718,68 @@
     $('#job-edit-modal').hidden = false;
   }
 
-  // ---------------- 门 / 设备 ----------------
-  async function loadDoors() {
-    const data = await api('/api/doors');
-    $('#doors-meta').textContent = `${data.doors.length} 扇门 · ${data.controls.length} 台控制器`;
+  // ---------------- 门 / 设备 / 数据下发 ----------------
+  function downloadReady() {
+    return !!(state.downloadStatus && state.downloadStatus.enabled && state.downloadStatus.selectedAccount && !state.downloadStatus.accountError) && !state.downloadBusy;
+  }
 
+  function syncDownloadButtons() {
+    const disabled = !downloadReady();
+    $$('[data-dl-cards], [data-dl-update], #download-all-cards-all, #download-update-all, #download-card-submit')
+      .forEach((b) => { b.disabled = disabled; });
+  }
+
+  function renderDownloadStatus() {
+    const st = state.downloadStatus;
+    const statusEl = $('#download-status');
+    const hintEl = $('#download-hint');
+    if (!statusEl) return;
+    if (!st) {
+      statusEl.textContent = '下发状态不可用，请点击“刷新状态”重试';
+      hintEl.hidden = true;
+      syncDownloadButtons();
+      return;
+    }
+    const p = st.port || {};
+    const listen = st.listening || {};
+    const account = st.selectedAccount;
+    statusEl.innerHTML =
+      `<span class="badge ${st.enabled ? 'ok' : 'warn'}">${st.enabled ? 'UDP 接口已就绪' : '未启用'}</span>` +
+      `<span class="meta">目标 ${esc(p.host || '—')}:${esc(p.port || '—')} · 应答端口 ${esc(p.responsePort || '—')} · 来源 ${esc(p.source || '—')} · 超时 ${esc(p.timeoutMs || '—')}ms · 重试 ${esc(p.retries === undefined ? '—' : p.retries)} 次</span>` +
+      `<span class="meta">监听检测：${listen.targetListening ? '已检测到' : '未检测到'}` +
+      `${listen.portListeners && listen.portListeners.length ? `（${esc(listen.portListeners.join('、'))}）` : ''}</span>` +
+      `<span class="meta">账号：${account ? esc(`${account.userCode} (UserID=${account.userId})`) : '—'} · 控制器 ${st.controllers ? st.controllers.length : 0} 台</span>`;
+    if (st.accountError) {
+      statusEl.innerHTML += ` <span class="badge bad">账号配置错误</span> <span class="meta">${esc(st.accountError)}</span>`;
+    }
+    if (!st.enabled) {
+      hintEl.hidden = false;
+      hintEl.textContent = st.enableHint || '门禁软件控制接口未启用';
+    } else {
+      hintEl.hidden = true;
+      hintEl.textContent = '';
+    }
+    if (st.controllers) {
+      fillSelect($('#download-card-control'), st.controllers,
+        (c) => String(c.controlId),
+        (c) => `${c.name || '未命名'} (#${c.controlId})`);
+    }
+    syncDownloadButtons();
+  }
+
+  async function loadDownloadStatus() {
+    try {
+      state.downloadStatus = await api('/api/download/status');
+    } catch (err) {
+      state.downloadStatus = null;
+      renderDownloadStatus();
+      throw err;
+    }
+    renderDownloadStatus();
+  }
+
+  function renderDoors(data) {
+    $('#doors-meta').textContent = `${data.doors.length} 扇门 · ${data.controls.length} 台控制器`;
     const doorsBody = $('#doors-body');
     doorsBody.innerHTML = data.doors.length ? data.doors.map((d) => `
       <tr>
@@ -739,7 +804,148 @@
         <td>${c.enable ? '<span class="badge ok">启用</span>' : '<span class="badge muted">停用</span>'}</td>
         <td>${c.online ? '<span class="badge ok">在线</span>' : '<span class="badge bad">离线</span>'}</td>
         <td class="mono">${esc(c.lastUpdate || '—')}</td>
-      </tr>`).join('') : emptyRow(8, '暂无控制器记录');
+        <td><div class="row-actions">
+          <button type="button" class="btn sm" data-dl-cards="${esc(c.controlId)}" disabled title="DownloadCards：向该控制器下发全部卡">下发全部卡</button>
+          <button type="button" class="btn sm" data-dl-update="${esc(c.controlId)}" disabled title="Update：更新该控制器参数">更新参数</button>
+        </div></td>
+      </tr>`).join('') : emptyRow(9, '暂无控制器记录');
+  }
+
+  function renderDownloadResult(kind, text, data) {
+    const box = $('#download-result');
+    if (!box) return;
+    box.hidden = false;
+    box.className = 'download-result' + (kind === true ? ' dl-ok' : kind === false ? ' dl-bad' : ' dl-wait');
+    const parts = [];
+    if (data) {
+      if (data.cmd) parts.push(`指令 ${data.cmd}`);
+      if (data.target !== undefined && data.target !== null && data.target !== '') parts.push(`Target ${data.target}`);
+      if (data.result !== undefined && data.result !== null) parts.push(`Result ${data.result}`);
+      if (data.elapsedMs !== undefined && data.elapsedMs !== null) parts.push(`耗时 ${data.elapsedMs}ms`);
+    }
+    let html = `<div>${esc(text)}</div>`;
+    if (parts.length) html += `<div class="meta">${esc(parts.join(' · '))}</div>`;
+    if (data && data.reply) {
+      html += `<div class="meta">应答：<code>${esc(JSON.stringify(data.reply))}</code></div>`;
+    } else if (data && data.rawReply) {
+      html += `<div class="meta">原始应答：<code>${esc(data.rawReply)}</code></div>`;
+    }
+    box.innerHTML = html;
+  }
+
+  async function executeSingleDownload(path, body, label) {
+    if (state.downloadBusy) {
+      showError('已有下发指令正在执行，请稍后再试');
+      return;
+    }
+    state.downloadBusy = true;
+    syncDownloadButtons();
+    clearError();
+    renderDownloadResult(null, `${label}：正在等待旧软件应答…`);
+    try {
+      const data = await apiSend(path, 'POST', body);
+      const targetText = data.target ? ` · Target=${data.target}` : '';
+      renderDownloadResult(true,
+        `${label}成功：${data.message || 'Result=-1'}（${data.cmd}，Result=${data.result}，耗时 ${data.elapsedMs}ms${targetText}）`, data);
+      showNotice(`${label}成功（${data.cmd}，Result=${data.result}，耗时 ${data.elapsedMs}ms）`);
+    } catch (err) {
+      renderDownloadResult(false, `${label}失败：${err.message}`, err.data);
+      showError(`${label}失败：${err.message}`);
+    } finally {
+      state.downloadBusy = false;
+      syncDownloadButtons();
+    }
+  }
+
+  async function executeControllerAction(controlId, cmd) {
+    const controller = (state.controls || []).find((c) => String(c.controlId) === String(controlId));
+    if (!controller) {
+      showError('未找到控制器 #' + controlId);
+      return;
+    }
+    const isCards = cmd === 'DownloadCards';
+    const label = isCards ? '下发全部卡' : '更新参数';
+    const name = controller.name || '未命名控制器';
+    const ok = window.confirm(
+      `确认向实体控制器下发数据？\n\n` +
+      `命令：${cmd}（${isCards ? '下发全部卡到指定控制器' : '更新指定控制器参数'}）\n` +
+      `控制器：${name} (ControlID=${controller.controlId})\n` +
+      `Target：${name}\n\n` +
+      '该操作将经旧门禁软件 UDP 接口向实体控制器写入数据，可能覆盖控制器内既有卡/参数；不包含开门/关门/锁门/报警控制。'
+    );
+    if (!ok) return;
+    await executeSingleDownload(isCards ? '/api/download/all-cards' : '/api/download/update',
+      { controlId: controller.controlId }, `${label} [${name} #${controller.controlId}]`);
+  }
+
+  async function executeAllControllersAction(cmd) {
+    const controllers = state.controls || [];
+    if (!controllers.length) {
+      showError('没有可用控制器');
+      return;
+    }
+    if (state.downloadBusy) {
+      showError('已有下发指令正在执行，请稍后再试');
+      return;
+    }
+    const isCards = cmd === 'DownloadCards';
+    const label = isCards ? '下发全部卡' : '更新参数';
+    const listText = controllers.map((c) => `${c.name || '未命名'} (#${c.controlId})`).join('、');
+    const ok = window.confirm(
+      `确认向全部实体控制器逐台${label}？\n\n` +
+      `命令：${cmd}（每台控制器发送一条，共 ${controllers.length} 条）\n` +
+      `控制器：${listText}\n\n` +
+      '该操作将依次经旧门禁软件 UDP 接口向实体控制器写入数据，可能覆盖控制器内既有卡/参数；不包含开门/关门/锁门/报警控制。'
+    );
+    if (!ok) return;
+    state.downloadBusy = true;
+    syncDownloadButtons();
+    clearError();
+    const path = isCards ? '/api/download/all-cards' : '/api/download/update';
+    const succeeded = [];
+    let failed = null;
+    try {
+      for (const c of controllers) {
+        const name = c.name || '未命名控制器';
+        renderDownloadResult(null, `全部控制器${label}：正在向 ${name} (#${c.controlId}) 下发，等待旧软件应答…`);
+        try {
+          const data = await apiSend(path, 'POST', { controlId: c.controlId });
+          succeeded.push({ controller: c, data });
+        } catch (err) {
+          failed = { controller: c, err };
+          break;
+        }
+      }
+    } finally {
+      state.downloadBusy = false;
+      syncDownloadButtons();
+    }
+    if (failed) {
+      const name = failed.controller.name || '未命名控制器';
+      const doneText = succeeded.length
+        ? succeeded.map((s) => `${s.controller.name || '未命名'} (#${s.controller.controlId}) Result=${s.data.result}`).join('；')
+        : '无';
+      const msg = `${label}在 ${name} (#${failed.controller.controlId}) 失败：${failed.err.message}（已成功：${doneText}）`;
+      renderDownloadResult(false, msg, failed.err.data);
+      showError(msg);
+      return;
+    }
+    const summary = succeeded.map((s) =>
+      `${s.controller.name || '未命名'} (#${s.controller.controlId}) ${s.data.cmd} Result=${s.data.result} ${s.data.elapsedMs}ms`).join('；');
+    const last = succeeded[succeeded.length - 1].data;
+    renderDownloadResult(true, `全部控制器${label}完成（${succeeded.length} 台）：${summary}`, last);
+    showNotice(`全部控制器${label}完成（${succeeded.length} 台）`);
+  }
+
+  async function loadDoors() {
+    const data = await api('/api/doors');
+    state.controls = data.controls;
+    renderDoors(data);
+    try {
+      await loadDownloadStatus();
+    } catch (err) {
+      showError('加载门禁下发状态失败：' + err.message);
+    }
   }
 
   // ---------------- 导航 / 表单 ----------------
@@ -979,6 +1185,65 @@
           btn.disabled = false;
         }
       });
+    });
+
+    // 门 / 设备：数据下发（仅 DownloadCards / DownloadCard / Update）
+    $('#controls-body').addEventListener('click', (e) => {
+      const cardsBtn = e.target.closest('button[data-dl-cards]');
+      if (cardsBtn) {
+        executeControllerAction(cardsBtn.dataset.dlCards, 'DownloadCards');
+        return;
+      }
+      const updateBtn = e.target.closest('button[data-dl-update]');
+      if (updateBtn) {
+        executeControllerAction(updateBtn.dataset.dlUpdate, 'Update');
+      }
+    });
+    $('#download-all-cards-all').addEventListener('click', () => {
+      executeAllControllersAction('DownloadCards');
+    });
+    $('#download-update-all').addEventListener('click', () => {
+      executeAllControllersAction('Update');
+    });
+    $('#download-refresh').addEventListener('click', () => {
+      run(async () => {
+        await loadDownloadStatus();
+      });
+    });
+    $('#download-card-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const cardNo = form.elements.cardNo.value.trim();
+      if (!/^\d{1,50}$/.test(cardNo)) {
+        showError('卡号必须是 1-50 位数字字符串');
+        return;
+      }
+      const controlId = Number(form.elements.controlId.value);
+      if (!Number.isInteger(controlId) || controlId < 0) {
+        showError('控制器选择无效');
+        return;
+      }
+      let targetText;
+      if (controlId === 0) {
+        targetText = '全部控制器 (ControlID=0, Target="")';
+      } else {
+        const controller = (state.controls || []).find((c) => c.controlId === controlId);
+        if (!controller) {
+          showError('未找到控制器 #' + controlId);
+          return;
+        }
+        targetText = `${controller.name || '未命名控制器'} (ControlID=${controlId}, Target=${controller.name || ''})`;
+      }
+      const ok = window.confirm(
+        `确认向实体控制器下发数据？\n\n` +
+        `命令：DownloadCard（下发指定卡）\n` +
+        `卡号：${cardNo}\n` +
+        `控制器：${targetText}\n\n` +
+        '该操作将经旧门禁软件 UDP 接口向实体控制器写入卡数据；不包含开门/关门/锁门/报警控制。'
+      );
+      if (!ok) return;
+      executeSingleDownload('/api/download/card', { controlId, cardNo },
+        `下发指定卡 ${cardNo} [${controlId === 0 ? '全部控制器' : targetText}]`);
     });
 
     // 门开放时段过滤

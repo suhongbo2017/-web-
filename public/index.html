@@ -483,6 +483,34 @@
     </section>
 
     <section id="view-doors" class="view">
+      <div class="panel" id="download-panel">
+        <div class="panel-head">
+          <h2>门禁数据下发（旧软件官方 UDP 接口，仅数据）</h2>
+          <button type="button" class="btn sm" id="download-refresh">刷新状态</button>
+        </div>
+        <div class="download-status" id="download-status">正在检测旧软件 UDP 控制接口…</div>
+        <div class="download-hint" id="download-hint" hidden></div>
+        <div class="download-bar">
+          <div class="download-all-actions">
+            <span class="meta">全部控制器（逐台顺序下发，一次一条）：</span>
+            <button type="button" class="btn sm" id="download-all-cards-all" disabled>下发全部卡</button>
+            <button type="button" class="btn sm" id="download-update-all" disabled>更新参数</button>
+          </div>
+          <form id="download-card-form" class="download-card-form">
+            <label>卡号
+              <input type="text" name="cardNo" inputmode="numeric" pattern="\d{1,50}" maxlength="50" required placeholder="TEmployee.CardNo（数字）">
+            </label>
+            <label>控制器
+              <select name="controlId" id="download-card-control">
+                <option value="0">全部控制器 (ControlID=0)</option>
+              </select>
+            </label>
+            <button type="submit" class="btn sm primary" id="download-card-submit" disabled>下发指定卡</button>
+          </form>
+        </div>
+        <div class="download-result" id="download-result" hidden></div>
+        <p class="note">仅支持 DownloadCards（下发全部卡到指定控制器）、DownloadCard（下发指定卡，ControlID=0 表示全部控制器）、Update（更新指定控制器参数）三种数据命令；不提供开门/关门/锁门/报警等控制。每次操作都会二次确认并写入实体控制器，需先在旧软件 Config.ini 的 [RUNCONFIG] 配置 ServerPort 并重启 AccessMain。</p>
+      </div>
       <div class="panel">
         <div class="panel-head">
           <h2>门列表（TDoor）</h2>
@@ -507,13 +535,13 @@
           <table>
             <thead>
               <tr>
-                <th>ID</th><th>名称</th><th>序列号</th><th>类型</th><th>IP : 端口</th><th>启用</th><th>在线</th><th>最后更新</th>
+                <th>ID</th><th>名称</th><th>序列号</th><th>类型</th><th>IP : 端口</th><th>启用</th><th>在线</th><th>最后更新</th><th>下发操作</th>
               </tr>
             </thead>
             <tbody id="controls-body"></tbody>
           </table>
         </div>
-        <p class="note">“在线”来自数据库 TControl.Online 字段，更新时间见“最后更新”；本服务不连接任何门禁设备，不做实时探测。</p>
+        <p class="note">“在线”来自数据库 TControl.Online 字段，更新时间见“最后更新”；本服务不直接连接任何门禁设备，数据下发均经旧门禁软件官方 UDP 接口。</p>
       </div>
     </section>
   </main>
@@ -662,7 +690,7 @@
   </div>
 
   <footer class="footer">
-    数据来源 AXData · 白名单写库（人员/卡片/部门/职位 + TLog）· 其余只读 · 不修改现有门禁软件文件与设备
+    数据来源 AXData · 白名单写库（人员/卡片/部门/职位 + TLog）· 数据下发经旧软件 UDP 接口（仅三种数据命令）· 不修改现有门禁软件文件，无开门等控制
   </footer>
 
   <script src="/app.js"></script>

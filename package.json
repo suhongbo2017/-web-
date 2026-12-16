@@ -5,7 +5,8 @@
   "description": "只读门禁数据查询 Web 应用（对接 SQL Server 2000 AXData）",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/"
   },
   "engines": {
     "node": ">=18"

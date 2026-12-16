@@ -20,6 +20,13 @@ const {
   updateJob,
   deleteJob
 } = require('./lib/dict-write');
+const { ControlError } = require('./lib/control-udp');
+const {
+  getDownloadStatus,
+  downloadAllCards,
+  downloadCard,
+  updateController
+} = require('./lib/control-download');
 
 const app = express();
 app.disable('x-powered-by');
@@ -447,7 +454,10 @@ const WRITE_ROUTES = [
   { method: 'DELETE', pattern: /^\/departments\/\d+$/ },
   { method: 'POST', pattern: /^\/jobs$/ },
   { method: 'PUT', pattern: /^\/jobs\/\d+$/ },
-  { method: 'DELETE', pattern: /^\/jobs\/\d+$/ }
+  { method: 'DELETE', pattern: /^\/jobs\/\d+$/ },
+  { method: 'POST', pattern: /^\/download\/all-cards$/ },
+  { method: 'POST', pattern: /^\/download\/card$/ },
+  { method: 'POST', pattern: /^\/download\/update$/ }
 ];
 const WRITE_ENDPOINT_DOCS = [
   'POST /api/employees',
@@ -462,7 +472,10 @@ const WRITE_ENDPOINT_DOCS = [
   'DELETE /api/departments/:id',
   'POST /api/jobs',
   'PUT /api/jobs/:id',
-  'DELETE /api/jobs/:id'
+  'DELETE /api/jobs/:id',
+  'POST /api/download/all-cards',
+  'POST /api/download/card',
+  'POST /api/download/update'
 ];
 
 app.use('/api', (req, res, next) => {
@@ -470,7 +483,7 @@ app.use('/api', (req, res, next) => {
   const allowed = WRITE_ROUTES.some((r) => r.method === req.method && r.pattern.test(req.path));
   if (req.method !== 'GET' && req.method !== 'HEAD' && !allowed) {
     return res.status(405).json({
-      error: '只读保护：仅支持 GET/HEAD，写操作仅限白名单接口（人员/卡片/部门/职位维护）'
+      error: '只读保护：仅支持 GET/HEAD，写操作仅限白名单接口（人员/卡片/部门/职位维护、门禁数据下发）'
     });
   }
   next();
@@ -821,6 +834,45 @@ app.get('/api/cards', asyncHandler(async (req, res) => {
 app.get('/api/doors', asyncHandler(async (req, res) => {
   const [doors, controls] = await Promise.all([fetchDoors(), fetchControls()]);
   res.json({ doors, controls });
+}));
+
+function sendControlError(res, err) {
+  if (!(err instanceof ControlError)) return false;
+  res.status(err.status || 502).json({
+    ok: false,
+    ...(err.details || {}),
+    error: err.message,
+    message: err.message
+  });
+  return true;
+}
+
+app.get('/api/download/status', asyncHandler(async (req, res) => {
+  res.json(await getDownloadStatus());
+}));
+
+app.post('/api/download/all-cards', asyncHandler(async (req, res) => {
+  try {
+    res.json(await downloadAllCards(req.body));
+  } catch (err) {
+    if (!sendControlError(res, err)) throw err;
+  }
+}));
+
+app.post('/api/download/card', asyncHandler(async (req, res) => {
+  try {
+    res.json(await downloadCard(req.body));
+  } catch (err) {
+    if (!sendControlError(res, err)) throw err;
+  }
+}));
+
+app.post('/api/download/update', asyncHandler(async (req, res) => {
+  try {
+    res.json(await updateController(req.body));
+  } catch (err) {
+    if (!sendControlError(res, err)) throw err;
+  }
 }));
 
 app.get('/api/departments', asyncHandler(async (req, res) => {
