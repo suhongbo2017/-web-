@@ -1,6 +1,8 @@
 # AXData 数据库结构说明
 
-> 探查时间：2026-12-15。所有信息通过 **只读 SELECT**（`INFORMATION_SCHEMA`、`sysobjects`、`sysindexes`、抽样查询）获得，未对数据库做任何写操作。
+> 相关文档：[README](../README.md) · [交接文档](HANDOVER.md) · [使用说明](USAGE.md) · [HTTP API](HTTP_API.md) · [控制器历史残余卡方案](CONTROLLER_STALE_CARDS_PLAN.md)。
+>
+> 探查时间：2026-12-15。所有信息通过 **只读 SELECT**（`INFORMATION_SCHEMA`、`sysobjects`、`sysindexes`、抽样查询）获得，未对数据库做任何写操作。文中行数/记录为标注日期的基线，运行中数据会变化；最新 v4 写入基线见 §5.1（`TEmployee` 893 行 = 891 未删除 + 2 空白软删测试行），当前部署与交接说明见 HANDOVER.md。
 > 现有门禁软件 `AccessMain` 正在运行并持续写入事件表，因此行数、最新记录时间会持续变化。
 > 标注约定：**【确定】** = 从系统视图/数据/关联查询直接验证；**【推断】** = 根据字段名、样例值与门禁业务常识推断，未经软件源码确认。
 

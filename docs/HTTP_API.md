@@ -1,5 +1,7 @@
 # HTTP API 说明（v3 数据维护增量）
 
+> 相关文档：[README](../README.md) · [交接文档](HANDOVER.md) · [使用说明](USAGE.md) · [数据库结构](SCHEMA.md) · [控制器历史残余卡方案](CONTROLLER_STALE_CARDS_PLAN.md)。本文为接口字段/状态码明细；部署与旧软件关系见 HANDOVER，逐页操作见 USAGE。
+>
 > 服务默认监听 `http://127.0.0.1:8099`。所有接口无登录鉴权，仅建议本机或可信内网使用。
 > 所有响应带 `Cache-Control: no-store`；JSON 错误统一为 `{ "error": "中文说明" }`。
 > 数据库为 SQL Server 2000 `AXData`；写操作固定 SQL、全部参数化、在单个事务中执行并写 `TLog`。
@@ -177,7 +179,7 @@
 
 仅实现旧软件官方“门禁软件控制接口”中的三种**数据**命令：`DownloadCards`、`DownloadCard`、`Update`。**不提供、不暴露 `OpenDoor`、`CloseDoor`、`LockDoor`、`SetAlarm` 等任何控制命令**；未知路径返回 `404`，非白名单方法返回 `405`。
 
-协议：UDP JSON 发送到旧软件 `Config.ini` 的 `[RUNCONFIG] ServerPort`（默认/示例 `8005`），应答由旧软件发回 `ServerPort-1`（示例 `8004`）；`Result=-1` 成功。发送 JSON 字段固定为 `Cmd`、`ControlID`、`Target`、`UserCode`、`UserID`（`DownloadCard` 额外 `Card`）。`ControlID` 来自 `TControl.ControlID`，`Target` 来自 `TControl.Name`（`ControlID=0` 时为空串），`UserCode`/`UserID` 来自 `TUser`（只读查询 `UserID`/`UserCode`/`UserName`，不读取/返回密码字段；可用 `config.json` 的 `control.userId`/`control.userCode` 覆盖，默认取第一行），`Card` 来自 `TEmployee.CardNo` 并校验存在且未删除。端口优先级：`ACCESS_CONTROL_PORT` 环境变量 > `config.json control.port` > `Config.ini [RUNCONFIG] ServerPort` > `8005`。
+协议：UDP JSON 发送到旧软件 `Config.ini` 的 `[RUNCONFIG] ServerPort`（代码缺省/标准示例 `8005`，应答发回 `ServerPort-1` 示例 `8004`）；`Result=-1` 成功。**当前本机部署**：旧软件安装路径 `E:\Program Files\access\智能门禁管理系统`，`Config.ini` 的 `[RUNCONFIG] ServerPort=8002`，`config.json` 指定 `control.host=10.10.0.2`（应答端口 `8001`），2026-12-17 只读核对 `GET /api/download/status` 为 `enabled:true`；实际以代码、当前 `config.json` 与 `Config.ini` 为准，动态状态请现查状态接口。发送 JSON 字段固定为 `Cmd`、`ControlID`、`Target`、`UserCode`、`UserID`（`DownloadCard` 额外 `Card`）。`ControlID` 来自 `TControl.ControlID`，`Target` 来自 `TControl.Name`（`ControlID=0` 时为空串），`UserCode`/`UserID` 来自 `TUser`（只读查询 `UserID`/`UserCode`/`UserName`，不读取/返回密码字段；可用 `config.json` 的 `control.userId`/`control.userCode` 覆盖，默认取第一行），`Card` 来自 `TEmployee.CardNo` 并校验存在且未删除。端口优先级：`ACCESS_CONTROL_PORT` 环境变量 > `config.json control.port` > `Config.ini [RUNCONFIG] ServerPort` > `8005`。
 
 ### `GET /api/download/status`
 
