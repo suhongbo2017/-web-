@@ -8,656 +8,850 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="logo" aria-hidden="true">门</div>
-      <div>
-        <h1>门禁数据查询与人员管理</h1>
-        <p class="sub">查询 + 人员/卡片/部门/职位维护 · 数据库 AXData（SQL Server 2000）</p>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="主导航">
+      <div class="sb-brand">
+        <div class="sb-logo" aria-hidden="true">门</div>
+        <div class="sb-brand-text">
+          <strong>门禁管理控制台</strong>
+          <span>AXData · 本机运维</span>
+        </div>
       </div>
+      <nav class="sb-nav" id="tabs" aria-label="功能导航">
+        <div class="nav-group">
+          <div class="nav-group-label">监控总览 <span class="nav-tag ro">只读</span></div>
+          <button type="button" data-view="overview" class="nav-item active" title="概览">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span class="nav-text">概览</span>
+          </button>
+          <button type="button" data-view="events" class="nav-item" title="进出记录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+            <span class="nav-text">进出记录</span>
+          </button>
+          <button type="button" data-view="reports" class="nav-item" title="报表">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6"/><rect x="12" y="8" width="3" height="10"/><rect x="17" y="5" width="3" height="13"/></svg>
+            <span class="nav-text">报表</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">人事与凭证 <span class="nav-tag rw">可写库</span></div>
+          <button type="button" data-view="employees" class="nav-item" title="人员">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span class="nav-text">人员</span>
+          </button>
+          <button type="button" data-view="cards" class="nav-item" title="卡片">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+            <span class="nav-text">卡片</span>
+          </button>
+          <button type="button" data-view="dict" class="nav-item" title="部门 / 职位">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1"/></svg>
+            <span class="nav-text">部门 / 职位</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">门禁配置 <span class="nav-tag ro">只读</span></div>
+          <button type="button" data-view="alarms" class="nav-item" title="报警">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span class="nav-text">报警</span>
+          </button>
+          <button type="button" data-view="access" class="nav-item" title="权限组">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span class="nav-text">权限组</span>
+          </button>
+          <button type="button" data-view="schedule" class="nav-item" title="时段 / 节假日">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span class="nav-text">时段 / 节假日</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">设备与运维 <span class="nav-tag udp">UDP</span></div>
+          <button type="button" data-view="doors" class="nav-item" title="门 / 设备与数据下发">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="15" cy="12" r="1"/></svg>
+            <span class="nav-text">门 / 设备与下发</span>
+          </button>
+          <button type="button" data-view="errors" class="nav-item" title="错误日志">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 15l6-6M9 9l6 6"/></svg>
+            <span class="nav-text">错误日志</span>
+          </button>
+        </div>
+      </nav>
+      <div class="sb-footer">
+        <div class="sb-footer-full">
+          <div>仅本机访问 · 无登录鉴权</div>
+          <div class="sb-note">请勿暴露到不可信网络</div>
+        </div>
+        <button type="button" class="sb-toggle" id="sidebar-toggle" title="折叠/展开侧栏" aria-label="折叠或展开侧栏" aria-expanded="true">
+          <span aria-hidden="true">⇆</span><span class="sb-toggle-text">折叠侧栏</span>
+        </button>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="tb-left">
+          <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">☰</button>
+          <div class="breadcrumb" aria-label="当前位置">
+            <span class="crumb-root">门禁管理控制台</span>
+            <span class="crumb-sep" aria-hidden="true">/</span>
+            <span class="crumb-cur" id="topbar-title">概览</span>
+          </div>
+        </div>
+        <div class="tb-right">
+          <span class="status-pill ro hide-md" title="只读查询由 assertReadOnly() 强制为单条 SELECT">只读查询保护</span>
+          <span class="status-pill rw hide-sm" title="仅白名单写接口可写库，其余非 GET/HEAD 请求返回 405">白名单写库</span>
+          <span class="status-pill warn" id="topbar-udp-pill" title="仅 DownloadCards / DownloadCard / Update 三种数据命令"><i class="dot" aria-hidden="true"></i><span>UDP 待检测</span></span>
+          <button type="button" class="btn sm" id="btn-boundary-info">边界说明</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div id="alert" class="alert hidden" role="alert"></div>
+
+        <!-- ================= 概览 ================= -->
+        <section id="view-overview" class="view active">
+          <div class="quick-strip" aria-label="快捷入口">
+            <button type="button" class="quick-btn" id="quick-add-emp">＋ 新增员工</button>
+            <button type="button" class="quick-btn" data-goto="cards">⇄ 换卡 / 查卡</button>
+            <button type="button" class="quick-btn" data-goto="doors">⇧ 批量下发数据</button>
+            <button type="button" class="quick-btn" data-goto="events">≡ 查询进出记录</button>
+            <button type="button" class="quick-btn" data-goto="errors">! 排查错误日志</button>
+          </div>
+          <div class="kpi-grid" id="overview-stats"></div>
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>近 7 日进出流量趋势</h2>
+                <span class="meta" id="overview-chart-meta"></span>
+                <button type="button" class="btn link sm" data-goto="reports">打开报表 →</button>
+              </div>
+              <div class="panel-body">
+                <div class="chart-box" id="overview-chart" role="img" aria-label="近 7 日进出流量趋势图"></div>
+                <div class="chart-legend">
+                  <span><i style="background:#059669"></i>进门 (EventType=11)</span>
+                  <span><i style="background:#2563eb"></i>出门 (EventType=10)</span>
+                  <span><i style="background:#d97706"></i>其他事件</span>
+                </div>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>系统边界与运维提示</h2>
+                <button type="button" class="btn link sm" data-goto="errors">查看日志 →</button>
+              </div>
+              <div class="panel-body" id="overview-health"></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>最近进出记录 <span class="badge muted">只读 TEvent</span></h2>
+              <button type="button" class="btn link sm" data-goto="events">查看全部 →</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th><th>人员</th><th>工号</th><th>卡号</th><th>门</th><th>事件类型</th><th>照片文件</th>
+                  </tr>
+                </thead>
+                <tbody id="overview-recent"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= 进出记录 ================= -->
+        <section id="view-events" class="view">
+          <div class="panel filter-panel">
+            <form class="filter-bar" id="events-form">
+              <div class="filter-grid">
+                <label class="field">开始时间
+                  <input type="datetime-local" name="from" step="1">
+                </label>
+                <label class="field">结束时间
+                  <input type="datetime-local" name="to" step="1">
+                </label>
+                <label class="field">人员（姓名 / 工号）
+                  <input type="text" name="q" placeholder="如 张三 / 10010" maxlength="50">
+                </label>
+                <label class="field">卡号
+                  <input type="text" name="card" placeholder="支持部分匹配" maxlength="50">
+                </label>
+                <label class="field">门
+                  <select name="door" id="filter-door">
+                    <option value="">全部门</option>
+                  </select>
+                </label>
+                <label class="field">事件类型
+                  <select name="eventType" id="filter-event-type">
+                    <option value="">全部类型</option>
+                  </select>
+                </label>
+              </div>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">查询</button>
+                <button type="button" class="btn" id="events-reset">重置</button>
+                <button type="button" class="btn" id="events-export">导出 CSV</button>
+                <span class="hint" id="export-note"></span>
+                <details class="inline-help">
+                  <summary>只读与导出说明</summary>
+                  <p>照片列显示库内文件名/路径（EventPhoto 目录当前无文件，不显示缩略图）；点击任意记录行可在右侧查看详情；CSV 仅导出当前已应用筛选，最多 50000 条。</p>
+                </details>
+              </div>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>进出记录 <span class="badge muted">只读 TEvent</span></h2>
+              <span class="meta" id="events-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th><th>人员</th><th>工号</th><th>卡号</th><th>门</th><th>事件类型</th><th>照片文件</th><th>记录ID</th>
+                  </tr>
+                </thead>
+                <tbody id="events-body"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="events-pager"></div>
+          </div>
+        </section>
+
+        <!-- ================= 人员 ================= -->
+        <section id="view-employees" class="view">
+          <div class="callout warn">
+            <span aria-hidden="true">⚠</span>
+            <div><strong>写库与旧软件加载提示：</strong>新增/修改/删除/停用/启用/黑名单操作会写入 <span class="mono">TEmployee</span> 与 <span class="mono">TLog</span>（白名单接口）；旧 <span class="mono">AccessMain</span> 需人工重启才会重新加载人员。本页不修改、不重启旧门禁软件。</div>
+          </div>
+          <div class="drawer-backdrop" id="employee-create-backdrop" hidden></div>
+          <div class="panel create-panel" id="employee-create-panel" hidden>
+            <div class="panel-head drawer-head">
+              <h2>新增员工</h2>
+              <button type="button" class="btn sm" id="employee-create-close">关闭</button>
+            </div>
+            <div class="create-panel-body">
+              <p class="meta create-panel-meta">写入 TEmployee 与 TLog；工号自动预填下一个可用号（必填可改，重复拒绝）；姓名可留空；部门默认金恒晟科技；有效期默认登记日期 +5 年。</p>
+              <form class="filters" id="employee-create-form">
+                <div class="filter-grid">
+                  <label class="field">姓名
+                    <input type="text" name="employeeName" maxlength="50" placeholder="可留空">
+                  </label>
+                  <label class="field"><span>工号 <span class="req">*</span></span>
+                    <input type="text" name="employeeCode" maxlength="50" required placeholder="必填，自动预填下一个可用号">
+                  </label>
+                  <label class="field">卡号
+                    <input type="text" name="cardNo" maxlength="50" max="16777215" inputmode="numeric" placeholder="可空，不可重复" title="纯数字，0-16777215（24 位）">
+                    <span class="hint">纯数字，≤16777215（24位）；可留空表示无卡</span>
+                  </label>
+                  <label class="field">部门
+                    <select name="deptId" id="create-dept">
+                      <option value="0">未分配</option>
+                    </select>
+                  </label>
+                  <label class="field">登记日期
+                    <input type="date" name="regDate">
+                  </label>
+                  <label class="field">有效期至
+                    <input type="date" name="endDate">
+                  </label>
+                  <label class="field full">备注
+                    <input type="text" name="note" maxlength="50" placeholder="Note1（最多 50 字符）">
+                  </label>
+                </div>
+                <p class="form-error" id="employee-create-error" role="alert" hidden></p>
+                <div class="filter-actions">
+                  <button type="submit" class="btn primary" id="employee-create-submit">保存新增</button>
+                  <button type="button" class="btn" id="employee-create-cancel">取消</button>
+                  <span class="hint">工号自动预填下一个可用号（必填，可手动修改，重复返回 409）；姓名可留空；部门默认「金恒晟科技」（可改选“未分配”）；登记日期默认今天 00:00，有效期至默认登记日期 +5 年同月同日 23:59:59（修改登记日期且未手动改有效期时自动重算，可手动覆盖；2/29 落到 2/28）。新增后可通过“编辑”设置职位、性别、出生日期等。</span>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel filter-panel">
+            <form class="filter-bar" id="employees-form">
+              <div class="filter-grid">
+                <label class="field">关键字
+                  <input type="text" name="q" placeholder="姓名 / 工号 / 卡号" maxlength="50">
+                </label>
+                <label class="field">部门
+                  <select name="dept" id="filter-dept">
+                    <option value="">全部部门</option>
+                  </select>
+                </label>
+                <label class="field">状态
+                  <select name="status">
+                    <option value="">未删除（默认）</option>
+                    <option value="all">全部（含已删除）</option>
+                    <option value="active">正常</option>
+                    <option value="disabled">停用</option>
+                    <option value="blacklist">黑名单</option>
+                    <option value="deleted">已删除</option>
+                  </select>
+                </label>
+              </div>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">查询</button>
+                <button type="button" class="btn" id="employees-reset">重置</button>
+                <button type="button" class="btn" id="employee-create-toggle">＋ 新增员工</button>
+                <span class="hint">停用=EmpEnable=0（旧软件“注销”）；黑名单=TEmployee.isBlackCard=1；编辑/状态/黑名单均写入 TLog。</span>
+                <details class="inline-help">
+                  <summary>排序与卡号范围说明</summary>
+                  <p>点击 8 个表头可三态排序（升序 → 降序 → 恢复默认）。卡号仅支持纯数字 0-16777215（24 位）；历史超范围卡号会显示“超范围”标签，不修改卡号时不会阻塞其他字段编辑。</p>
+                </details>
+              </div>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>人员列表 <span class="badge ok">白名单写库</span></h2>
+              <span class="meta" id="employees-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table id="employees-table">
+                <thead>
+                  <tr>
+                    <th data-sort="employeeCode" data-label="工号" aria-sort="none" title="点击按工号升序排序" tabindex="0">工号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="employeeName" data-label="姓名" aria-sort="none" title="点击按姓名升序排序" tabindex="0">姓名 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="cardNo" data-label="卡号" aria-sort="none" title="点击按卡号升序排序" tabindex="0">卡号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="deptName" data-label="部门" aria-sort="none" title="点击按部门升序排序" tabindex="0">部门 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="jobName" data-label="职位" aria-sort="none" title="点击按职位升序排序" tabindex="0">职位 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="state" data-label="状态" aria-sort="none" title="点击按状态升序排序" tabindex="0">状态 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="regDate" data-label="登记日期" aria-sort="none" title="点击按登记日期升序排序" tabindex="0">登记日期 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="endDate" data-label="有效期至" aria-sort="none" title="点击按有效期至升序排序" tabindex="0">有效期至 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="employees-body"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="employees-pager"></div>
+          </div>
+        </section>
+
+        <!-- ================= 卡片 ================= -->
+        <section id="view-cards" class="view">
+          <div class="panel filter-panel">
+            <form class="filter-bar" id="cards-form">
+              <div class="filter-grid">
+                <label class="field">关键字
+                  <input type="text" name="q" placeholder="卡号 / 持有人 / 工号" maxlength="50">
+                </label>
+                <label class="field">部门
+                  <select name="dept" id="cards-filter-dept">
+                    <option value="">全部部门</option>
+                  </select>
+                </label>
+                <label class="field">状态
+                  <select name="status">
+                    <option value="">全部状态</option>
+                    <option value="active">正常</option>
+                    <option value="disabled">停用</option>
+                    <option value="blacklist">黑名单</option>
+                    <option value="deleted">已删除</option>
+                  </select>
+                </label>
+              </div>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">查询</button>
+                <button type="button" class="btn" id="cards-reset">重置</button>
+                <span class="hint">库内无独立卡表，卡片来自人员表 TEmployee.CardNo（一人一卡）；换卡/解绑即修改 TEmployee.CardNo 并写 TLog；改卡不会自动下发控制器。</span>
+                <details class="inline-help">
+                  <summary>排序与历史卡号说明</summary>
+                  <p>点击 6 个表头可三态排序。历史超范围卡号会显示“超范围”标签；换卡请输入纯数字 0-16777215（24 位），不可与其他员工重复。</p>
+                </details>
+              </div>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>卡片列表 <span class="badge ok">白名单写库</span></h2>
+              <span class="meta" id="cards-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table id="cards-table">
+                <thead>
+                  <tr>
+                    <th data-sort="cardNo" data-label="卡号" aria-sort="none" title="点击按卡号升序排序" tabindex="0">卡号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="employeeName" data-label="持有人" aria-sort="none" title="点击按持有人升序排序" tabindex="0">持有人 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="employeeCode" data-label="工号" aria-sort="none" title="点击按工号升序排序" tabindex="0">工号 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="deptName" data-label="部门" aria-sort="none" title="点击按部门升序排序" tabindex="0">部门 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="state" data-label="状态" aria-sort="none" title="点击按状态升序排序" tabindex="0">状态 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th data-sort="endDate" data-label="有效期至" aria-sort="none" title="点击按有效期至升序排序" tabindex="0">有效期至 <span class="sort-ind" aria-hidden="true">↕</span></th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="cards-body"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="cards-pager"></div>
+          </div>
+        </section>
+
+        <!-- ================= 报表 ================= -->
+        <section id="view-reports" class="view">
+          <div class="panel filter-panel">
+            <form class="filter-bar" id="reports-form">
+              <div class="filter-grid">
+                <label class="field">汇总方式
+                  <select name="groupBy" id="report-group-by">
+                    <option value="day">每日汇总</option>
+                    <option value="employee">每人汇总</option>
+                    <option value="door">每门汇总</option>
+                  </select>
+                </label>
+                <label class="field">开始时间
+                  <input type="datetime-local" name="from" step="1">
+                </label>
+                <label class="field">结束时间
+                  <input type="datetime-local" name="to" step="1">
+                </label>
+                <label class="field">人员（姓名 / 工号）
+                  <input type="text" name="q" maxlength="50" placeholder="如 张三 / 10010">
+                </label>
+                <label class="field">卡号
+                  <input type="text" name="card" maxlength="50" placeholder="支持部分匹配">
+                </label>
+                <label class="field">门
+                  <select name="door" id="report-door">
+                    <option value="">全部门</option>
+                  </select>
+                </label>
+                <label class="field">事件类型
+                  <select name="eventType" id="report-event-type">
+                    <option value="">全部类型</option>
+                  </select>
+                </label>
+              </div>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">统计</button>
+                <button type="button" class="btn" id="reports-reset">重置</button>
+                <button type="button" class="btn" id="reports-export">导出 CSV</button>
+                <span class="hint" id="reports-export-note"></span>
+                <span class="hint">默认统计最近 7 天；进门=事件类型 11，出门=事件类型 10，其他=其余类型。</span>
+              </div>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2 id="reports-chart-title">汇总对比图表</h2>
+              <span class="meta">纯 SVG 离线渲染</span>
+            </div>
+            <div class="panel-body">
+              <div class="chart-box" id="reports-chart" role="img" aria-label="报表分组对比图"></div>
+              <div class="chart-legend">
+                <span><i style="background:#059669"></i>进门</span>
+                <span><i style="background:#2563eb"></i>出门</span>
+                <span><i style="background:#d97706"></i>其他</span>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>进出记录统计 <span class="badge muted">只读聚合</span></h2>
+              <span class="meta" id="reports-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead id="reports-head"></thead>
+                <tbody id="reports-body"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="reports-pager"></div>
+          </div>
+        </section>
+
+        <!-- ================= 报警 ================= -->
+        <section id="view-alarms" class="view">
+          <div class="panel filter-panel">
+            <form class="filter-bar" id="alarms-form">
+              <div class="filter-grid">
+                <label class="field">开始时间
+                  <input type="datetime-local" name="from" step="1">
+                </label>
+                <label class="field">结束时间
+                  <input type="datetime-local" name="to" step="1">
+                </label>
+                <label class="field">门
+                  <select name="door" id="alarm-door">
+                    <option value="">全部门</option>
+                  </select>
+                </label>
+                <label class="field">报警类型
+                  <select name="alarmType" id="alarm-type">
+                    <option value="">全部报警类型</option>
+                  </select>
+                </label>
+                <label class="field">关键字
+                  <input type="text" name="q" maxlength="100" placeholder="照片文件名 / 备注">
+                </label>
+              </div>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">查询</button>
+                <button type="button" class="btn" id="alarms-reset">重置</button>
+                <span class="hint">TAlarm 只读查询；报警类型名称来自 TEventType；点击行查看完整详情。</span>
+              </div>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>报警记录（TAlarm） <span class="badge muted">只读</span></h2>
+              <span class="meta" id="alarms-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>时间</th><th>记录ID</th><th>门</th><th>控制器</th><th>报警类型</th><th>照片文件</th><th>确认/处理时间</th><th>备注</th>
+                  </tr>
+                </thead>
+                <tbody id="alarms-body"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="alarms-pager"></div>
+          </div>
+        </section>
+
+        <!-- ================= 权限组 ================= -->
+        <section id="view-access" class="view">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>权限组（TACCESS） <span class="badge muted">只读</span></h2>
+              <span class="meta" id="access-groups-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>权限组ID</th><th>名称</th><th>备注</th><th>上级权限组</th><th>关联门数</th></tr>
+                </thead>
+                <tbody id="access-groups-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>权限组门关联（TAccessItems） <span class="badge muted">只读</span></h2>
+              <span class="meta" id="access-items-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>权限组ID</th><th>权限组</th><th>门ID</th><th>门名称</th><th>控制器ID</th><th>控制器</th><th>DoorIndex</th><th>TzItem</th><th>Type</th><th>Forgive</th>
+                  </tr>
+                </thead>
+                <tbody id="access-items-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= 时段 / 节假日 ================= -->
+        <section id="view-schedule" class="view">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>门开放时段（TDoorTime） <span class="badge muted">只读</span></h2>
+              <label class="checkbox-label"><input type="checkbox" id="doortime-include-deleted"> 显示 Deleted=1 的已删除时段</label>
+              <span class="meta" id="doortime-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th><th>门</th><th>控制器</th><th>Item</th><th>名称</th><th>起始</th><th>结束</th><th>星期（一~日）</th><th>节假日</th><th>反潜</th><th>状态</th>
+                  </tr>
+                </thead>
+                <tbody id="doortime-body"></tbody>
+              </table>
+            </div>
+            <p class="note">FrmTime/ToTime 在库内以 1899-12-30 为日期保存，仅时间部分有意义；Holiday=1 表示该时段适用于节假日规则（【推断】）。</p>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>节假日（THoliday） <span class="badge muted">只读</span></h2>
+              <span class="meta" id="holidays-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th><th>名称</th><th>开始</th><th>结束</th><th>分组</th><th>启用考勤</th><th>启用门禁</th><th>备注</th>
+                  </tr>
+                </thead>
+                <tbody id="holidays-body"></tbody>
+              </table>
+            </div>
+            <p class="note">THoliday 当前表为空（0 行），页面仅按表结构只读展示。</p>
+          </div>
+        </section>
+
+        <!-- ================= 部门 / 职位 ================= -->
+        <section id="view-dict" class="view">
+          <div class="callout warn">
+            <span aria-hidden="true">⚠</span>
+            <div><strong>物理删除提示：</strong><span class="mono">TDeptA</span> / <span class="mono">TJob</span> 无软删除列；仅当未被引用时允许物理删除（被引用返回 409），操作写入 <span class="mono">TLog</span>。修改/删除部门或职位后旧 <span class="mono">AccessMain</span> 需人工重启才会重新加载。</div>
+          </div>
+          <div class="grid-equal">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>部门维护（TDeptA） <span class="badge ok">可写库</span></h2>
+                <span class="meta" id="departments-meta"></span>
+              </div>
+              <form class="filters filter-bar" id="dept-create-form">
+                <div class="filter-grid">
+                  <label class="field"><span>部门名称 <span class="req">*</span></span>
+                    <input type="text" name="deptName" maxlength="50" required placeholder="如 测试_部门">
+                  </label>
+                  <label class="field">部门编码
+                    <input type="text" name="deptCode" maxlength="50" placeholder="可空">
+                  </label>
+                  <label class="field">备注
+                    <input type="text" name="note" maxlength="50" placeholder="可空">
+                  </label>
+                </div>
+                <div class="filter-actions">
+                  <button type="submit" class="btn primary">新增部门</button>
+                  <span class="hint">被 TEmployee / TUserDept 引用时拒绝删除。</span>
+                </div>
+              </form>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>ID</th><th>部门名称</th><th>编码</th><th>备注</th><th>员工数（未删除）</th><th>操作</th></tr>
+                  </thead>
+                  <tbody id="departments-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>职位维护（TJob） <span class="badge ok">可写库</span></h2>
+                <span class="meta" id="jobs-meta"></span>
+              </div>
+              <form class="filters filter-bar" id="job-create-form">
+                <div class="filter-grid">
+                  <label class="field"><span>职位名称 <span class="req">*</span></span>
+                    <input type="text" name="jobName" maxlength="200" required placeholder="如 测试_职位">
+                  </label>
+                  <label class="field">职位编码
+                    <input type="text" name="jobCode" maxlength="50" placeholder="可空">
+                  </label>
+                  <label class="field">备注
+                    <input type="text" name="note" maxlength="200" placeholder="可空">
+                  </label>
+                </div>
+                <div class="filter-actions">
+                  <button type="submit" class="btn primary">新增职位</button>
+                  <span class="hint">被 TEmployee.JobID 引用时拒绝删除。</span>
+                </div>
+              </form>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>ID</th><th>职位名称</th><th>编码</th><th>备注</th><th>员工数（未删除）</th><th>操作</th></tr>
+                  </thead>
+                  <tbody id="jobs-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= 门 / 设备与下发 ================= -->
+        <section id="view-doors" class="view">
+          <div class="callout bad">
+            <span aria-hidden="true">⛔</span>
+            <div><strong>安全红线：</strong>仅提供 <span class="mono">DownloadCards</span> / <span class="mono">DownloadCard</span> / <span class="mono">Update</span> 三种数据命令，<strong>无开门/关门/锁门/报警控制</strong>。严禁在旧门禁软件或控制器网页执行「清卡」「初始化」；本系统不提供清卡/初始化入口，也不修改、不重启旧软件。</div>
+          </div>
+          <div class="callout warn">
+            <span aria-hidden="true">⚠</span>
+            <div><strong>写库与旧软件加载提示：</strong>人员/卡片/部门/职位变更仅通过白名单接口写入数据库并写 <span class="mono">TLog</span>，不直接操作设备；人员新增、修改、停用、黑名单等变更后，旧 <span class="mono">AccessMain</span> 需人工重启才会重新加载。下发为异步受理，需结合旧软件 <span class="mono">TLog</span> 核对结果。</div>
+          </div>
+          <div class="panel" id="download-panel">
+            <div class="panel-head">
+              <h2>UDP 数据下发工作台 <span class="badge udp">旧软件官方接口</span></h2>
+              <button type="button" class="btn sm" id="download-refresh">刷新状态</button>
+            </div>
+            <div class="download-status" id="download-status">正在检测旧软件 UDP 控制接口…</div>
+            <div class="download-hint" id="download-hint" hidden></div>
+            <div class="panel-body">
+              <div class="download-bar">
+                <div class="download-all-actions">
+                  <span class="meta">全部控制器（逐台顺序下发，一次一条）：</span>
+                  <button type="button" class="btn warn-btn sm" id="download-all-cards-all" disabled>下发全部卡 (DownloadCards)</button>
+                  <button type="button" class="btn sm" id="download-update-all" disabled>更新参数 (Update)</button>
+                </div>
+                <form id="download-card-form" class="download-card-form">
+                  <label class="field">卡号
+                    <input type="text" name="cardNo" inputmode="numeric" pattern="\d{1,50}" maxlength="50" required placeholder="TEmployee.CardNo（数字）">
+                  </label>
+                  <label class="field">控制器
+                    <select name="controlId" id="download-card-control">
+                      <option value="0">全部控制器 (ControlID=0)</option>
+                    </select>
+                  </label>
+                  <button type="submit" class="btn sm primary" id="download-card-submit" disabled>下发指定卡 (DownloadCard)</button>
+                </form>
+              </div>
+
+              <div class="download-batch batch-box" id="download-batch">
+                <div class="batch-title-row">
+                  <h3>批量下发（按人/卡搜索多选 + 多控制器，逐条串行）</h3>
+                  <span class="meta">仅「正常」状态卡片可选；停用/黑名单/已删除自动禁用勾选；最多 50 张卡 × 10 台控制器。</span>
+                </div>
+                <form id="download-batch-search-form" class="batch-search-form">
+                  <label class="field">搜索姓名 / 工号 / 卡号
+                    <input type="search" id="download-batch-search" name="q" maxlength="50" placeholder="输入姓名 / 工号 / 卡号" autocomplete="off">
+                  </label>
+                  <button type="submit" class="btn sm" id="download-batch-search-btn">搜索</button>
+                  <button type="button" class="btn sm" id="download-batch-select-all-results" disabled>全选当前结果</button>
+                  <span class="meta" id="download-batch-search-meta"></span>
+                </form>
+                <div class="batch-search-results" id="download-batch-search-results" hidden></div>
+                <div class="batch-row">
+                  <div class="batch-col">
+                    <div class="batch-head">
+                      <span class="meta">已选卡片（<span id="download-batch-card-count">0</span>/50）</span>
+                      <button type="button" class="link-btn" id="download-batch-clear-cards" hidden>清空已选</button>
+                    </div>
+                    <div class="batch-tags" id="download-batch-tags"><span class="meta">尚未选择卡片，请先搜索并勾选</span></div>
+                  </div>
+                  <div class="batch-col">
+                    <div class="batch-head">
+                      <span class="meta">目标控制器（<span id="download-batch-control-count">0</span>/10）</span>
+                      <label class="checkbox-label"><input type="checkbox" id="download-batch-control-all"> 全选控制器</label>
+                    </div>
+                    <div class="batch-controllers" id="download-batch-controllers"><span class="meta">正在加载控制器…</span></div>
+                  </div>
+                </div>
+                <div class="batch-actions">
+                  <button type="button" class="btn sm primary" id="download-batch-submit" disabled>批量下发 (DownloadCard × N)</button>
+                  <span class="meta">按“每张卡 × 每台控制器”逐条发送 DownloadCard（串行、独立结果）；不使用 ControlID=0。</span>
+                </div>
+                <div class="download-result" id="download-batch-result" hidden></div>
+              </div>
+              <div class="download-result" id="download-result" hidden></div>
+            </div>
+            <p class="note">仅支持 DownloadCards（下发全部卡到指定控制器）、DownloadCard（下发指定卡，ControlID=0 表示全部控制器）、Update（更新指定控制器参数）三种数据命令；不提供开门/关门/锁门/报警等控制，严禁清卡/初始化。每次操作都会二次确认并写入实体控制器，需先在旧软件 Config.ini 的 [RUNCONFIG] 配置 ServerPort 并重启 AccessMain。</p>
+          </div>
+          <div class="grid-equal">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>门列表（TDoor） <span class="badge muted">只读</span></h2>
+                <span class="meta" id="doors-meta"></span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>门ID</th><th>门名称</th><th>控制器</th><th>IP : 端口</th><th>门启用</th><th>控制器在线</th><th>反潜</th><th>最后更新</th>
+                    </tr>
+                  </thead>
+                  <tbody id="doors-body"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>控制器 / 设备（TControl）</h2>
+                <span class="meta">库内 Online 字段（非实时探测）</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>ID</th><th>名称</th><th>序列号</th><th>类型</th><th>IP : 端口</th><th>启用</th><th>在线</th><th>最后更新</th><th>下发操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="controls-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <p class="note">“在线”来自数据库 TControl.Online 字段，更新时间见“最后更新”；本服务不直接连接任何门禁设备，数据下发均经旧门禁软件官方 UDP 接口。</p>
+        </section>
+
+        <!-- ================= 错误日志 ================= -->
+        <section id="view-errors" class="view">
+          <div class="err-summary-row" id="error-logs-summary"></div>
+          <div class="panel filter-panel">
+            <form class="filter-bar" id="error-logs-form">
+              <div class="filter-grid">
+                <label class="field">级别
+                  <select name="level">
+                    <option value="">全部级别</option>
+                    <option value="error">error</option>
+                    <option value="warn">warn</option>
+                  </select>
+                </label>
+                <label class="field">来源
+                  <select name="source">
+                    <option value="">全部来源</option>
+                    <option value="server">server</option>
+                    <option value="http">http</option>
+                    <option value="db">db</option>
+                    <option value="control-download">control-download</option>
+                    <option value="client">client</option>
+                    <option value="uncaught">uncaught</option>
+                  </select>
+                </label>
+                <label class="field">关键字
+                  <input type="text" name="q" maxlength="100" placeholder="消息 / 堆栈 / 上下文">
+                </label>
+                <label class="field">开始日期
+                  <input type="date" name="from">
+                </label>
+                <label class="field">结束日期
+                  <input type="date" name="to">
+                </label>
+              </div>
+              <div class="filter-actions">
+                <button type="submit" class="btn primary">查询</button>
+                <button type="button" class="btn" id="error-logs-reset">重置</button>
+                <button type="button" class="btn" id="error-logs-refresh">刷新</button>
+                <button type="button" class="btn" id="error-logs-export">导出 CSV</button>
+                <button type="button" class="btn" id="error-logs-test-client">测试前端上报</button>
+                <span class="hint" id="error-logs-export-note"></span>
+                <span class="spacer"></span>
+                <button type="button" class="btn danger" id="error-logs-clear">清空日志（不可恢复）</button>
+                <details class="inline-help">
+                  <summary>错误日志说明</summary>
+                  <p>内存保留最近 500 条；文件按天写入 logs/error-YYYY-MM-DD.log（保留 10 天、单文件上限 5MB）。点击行展开堆栈/上下文（已脱敏），支持一键复制详情；清空不可恢复。</p>
+                </details>
+              </div>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>错误日志 <span class="badge muted">内存最近 500 条 · 已脱敏</span></h2>
+              <span class="meta" id="error-logs-meta"></span>
+            </div>
+            <div class="table-wrap">
+              <table id="error-logs-table">
+                <thead>
+                  <tr>
+                    <th>时间</th><th>级别</th><th>来源</th><th>消息（点击行展开堆栈与上下文）</th>
+                  </tr>
+                </thead>
+                <tbody id="error-logs-body"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="error-logs-pager"></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <span>数据来源 AXData（SQL Server 2000）· 默认仅本机 127.0.0.1:8099（无登录鉴权，请勿暴露到不可信网络）</span>
+        <span>白名单写库（人员/卡片/部门/职位 + TLog）· UDP 仅 3 种数据命令 · 严禁清卡/初始化</span>
+      </footer>
     </div>
-    <nav class="tabs" id="tabs" aria-label="功能导航">
-      <button type="button" data-view="overview" class="active">概览</button>
-      <button type="button" data-view="events">进出记录</button>
-      <button type="button" data-view="employees">人员</button>
-      <button type="button" data-view="cards">卡片</button>
-      <button type="button" data-view="reports">报表</button>
-      <button type="button" data-view="alarms">报警</button>
-      <button type="button" data-view="access">权限组</button>
-      <button type="button" data-view="schedule">时段 / 节假日</button>
-      <button type="button" data-view="dict">部门 / 职位</button>
-      <button type="button" data-view="doors">门 / 设备</button>
-      <button type="button" data-view="errors">错误日志</button>
-    </nav>
-  </header>
+  </div>
 
-  <main>
-    <div id="alert" class="alert hidden" role="alert"></div>
-
-    <section id="view-overview" class="view active">
-      <div class="stats" id="overview-stats"></div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>最近进出记录</h2>
-          <button type="button" class="link-btn" data-goto="events">查看全部 →</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>时间</th><th>人员</th><th>工号</th><th>卡号</th><th>门</th><th>事件类型</th><th>照片文件</th>
-              </tr>
-            </thead>
-            <tbody id="overview-recent"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section id="view-events" class="view">
-      <form class="panel filters" id="events-form">
-        <div class="filter-grid">
-          <label>开始时间
-            <input type="datetime-local" name="from" step="1">
-          </label>
-          <label>结束时间
-            <input type="datetime-local" name="to" step="1">
-          </label>
-          <label>人员（姓名 / 工号）
-            <input type="text" name="q" placeholder="如 张三 / 10010" maxlength="50">
-          </label>
-          <label>卡号
-            <input type="text" name="card" placeholder="支持部分匹配" maxlength="50">
-          </label>
-          <label>门
-            <select name="door" id="filter-door">
-              <option value="">全部门</option>
-            </select>
-          </label>
-          <label>事件类型
-            <select name="eventType" id="filter-event-type">
-              <option value="">全部类型</option>
-            </select>
-          </label>
-        </div>
-        <div class="filter-actions">
-          <button type="submit" class="btn primary">查询</button>
-          <button type="button" class="btn" id="events-reset">重置</button>
-          <button type="button" class="btn" id="events-export">导出 CSV</button>
-          <span class="hint" id="export-note"></span>
-          <span class="hint">照片列显示库内文件名/路径（EventPhoto 目录当前无文件，不显示缩略图）；CSV 最多导出 50000 条。</span>
-        </div>
-      </form>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>进出记录</h2>
-          <span class="meta" id="events-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>时间</th><th>人员</th><th>工号</th><th>卡号</th><th>门</th><th>事件类型</th><th>照片文件</th><th>记录ID</th>
-              </tr>
-            </thead>
-            <tbody id="events-body"></tbody>
-          </table>
-        </div>
-        <div class="pager" id="events-pager"></div>
-      </div>
-    </section>
-
-    <section id="view-employees" class="view">
-      <div class="panel create-panel" id="employee-create-panel" hidden>
-        <div class="panel-head">
-          <h2>新增员工</h2>
-          <span class="meta">写入 TEmployee 与 TLog；工号自动预填下一个可用号（必填可改，重复拒绝）；姓名可留空；部门默认金恒晟科技；有效期默认登记日期 +5 年</span>
-        </div>
-        <form class="filters" id="employee-create-form">
-          <div class="filter-grid">
-            <label>姓名
-              <input type="text" name="employeeName" maxlength="50" placeholder="可留空">
-            </label>
-            <label><span>工号 <span class="req">*</span></span>
-              <input type="text" name="employeeCode" maxlength="50" required placeholder="必填，自动预填下一个可用号">
-            </label>
-            <label>卡号
-              <input type="text" name="cardNo" maxlength="50" max="16777215" inputmode="numeric" placeholder="可空，不可重复" title="纯数字，0-16777215（24 位）">
-              <span class="hint">纯数字，≤16777215（24位）；可留空表示无卡</span>
-            </label>
-            <label>部门
-              <select name="deptId" id="create-dept">
-                <option value="0">未分配</option>
-              </select>
-            </label>
-            <label>登记日期
-              <input type="date" name="regDate">
-            </label>
-            <label>有效期至
-              <input type="date" name="endDate">
-            </label>
-            <label>备注
-              <input type="text" name="note" maxlength="50" placeholder="Note1（最多 50 字符）">
-            </label>
-          </div>
-          <p class="form-error" id="employee-create-error" role="alert" hidden></p>
-          <div class="filter-actions">
-            <button type="submit" class="btn primary" id="employee-create-submit">保存新增</button>
-            <button type="button" class="btn" id="employee-create-cancel">取消</button>
-            <span class="hint">工号自动预填下一个可用号（必填，可手动修改，重复返回 409）；姓名可留空；部门默认「金恒晟科技」（可改选“未分配”）；登记日期默认今天 00:00，有效期至默认登记日期 +5 年同月同日 23:59:59（修改登记日期且未手动改有效期时自动重算，可手动覆盖；2/29 落到 2/28）。新增后可通过“编辑”设置职位、性别、出生日期等。</span>
-          </div>
-        </form>
-      </div>
-      <form class="panel filters" id="employees-form">
-        <div class="filter-grid">
-          <label>关键字
-            <input type="text" name="q" placeholder="姓名 / 工号 / 卡号" maxlength="50">
-          </label>
-          <label>部门
-            <select name="dept" id="filter-dept">
-              <option value="">全部部门</option>
-            </select>
-          </label>
-          <label>状态
-            <select name="status">
-              <option value="">未删除（默认）</option>
-              <option value="all">全部（含已删除）</option>
-              <option value="active">正常</option>
-              <option value="disabled">停用</option>
-              <option value="blacklist">黑名单</option>
-              <option value="deleted">已删除</option>
-            </select>
-          </label>
-        </div>
-        <div class="filter-actions">
-          <button type="submit" class="btn primary">查询</button>
-          <button type="button" class="btn" id="employees-reset">重置</button>
-          <button type="button" class="btn" id="employee-create-toggle">新增员工</button>
-          <span class="hint">停用=EmpEnable=0（旧软件“注销”）；黑名单=TEmployee.isBlackCard=1；编辑/状态/黑名单均写入 TLog。</span>
-        </div>
-      </form>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>人员</h2>
-          <span class="meta" id="employees-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table id="employees-table">
-            <thead>
-              <tr>
-                <th data-sort="employeeCode" data-label="工号" aria-sort="none" title="点击按工号升序排序" tabindex="0">工号 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="employeeName" data-label="姓名" aria-sort="none" title="点击按姓名升序排序" tabindex="0">姓名 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="cardNo" data-label="卡号" aria-sort="none" title="点击按卡号升序排序" tabindex="0">卡号 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="deptName" data-label="部门" aria-sort="none" title="点击按部门升序排序" tabindex="0">部门 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="jobName" data-label="职位" aria-sort="none" title="点击按职位升序排序" tabindex="0">职位 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="state" data-label="状态" aria-sort="none" title="点击按状态升序排序" tabindex="0">状态 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="regDate" data-label="登记日期" aria-sort="none" title="点击按登记日期升序排序" tabindex="0">登记日期 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="endDate" data-label="有效期至" aria-sort="none" title="点击按有效期至升序排序" tabindex="0">有效期至 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="employees-body"></tbody>
-          </table>
-        </div>
-        <div class="pager" id="employees-pager"></div>
-      </div>
-    </section>
-
-    <section id="view-cards" class="view">
-      <form class="panel filters" id="cards-form">
-        <div class="filter-grid">
-          <label>关键字
-            <input type="text" name="q" placeholder="卡号 / 持有人 / 工号" maxlength="50">
-          </label>
-          <label>部门
-            <select name="dept" id="cards-filter-dept">
-              <option value="">全部部门</option>
-            </select>
-          </label>
-          <label>状态
-            <select name="status">
-              <option value="">全部状态</option>
-              <option value="active">正常</option>
-              <option value="disabled">停用</option>
-              <option value="blacklist">黑名单</option>
-              <option value="deleted">已删除</option>
-            </select>
-          </label>
-        </div>
-        <div class="filter-actions">
-          <button type="submit" class="btn primary">查询</button>
-          <button type="button" class="btn" id="cards-reset">重置</button>
-          <span class="hint">库内无独立卡表，卡片来自人员表 TEmployee.CardNo（一人一卡）；换卡/解绑即修改 TEmployee.CardNo 并写 TLog。</span>
-        </div>
-      </form>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>卡片</h2>
-          <span class="meta" id="cards-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table id="cards-table">
-            <thead>
-              <tr>
-                <th data-sort="cardNo" data-label="卡号" aria-sort="none" title="点击按卡号升序排序" tabindex="0">卡号 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="employeeName" data-label="持有人" aria-sort="none" title="点击按持有人升序排序" tabindex="0">持有人 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="employeeCode" data-label="工号" aria-sort="none" title="点击按工号升序排序" tabindex="0">工号 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="deptName" data-label="部门" aria-sort="none" title="点击按部门升序排序" tabindex="0">部门 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="state" data-label="状态" aria-sort="none" title="点击按状态升序排序" tabindex="0">状态 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th data-sort="endDate" data-label="有效期至" aria-sort="none" title="点击按有效期至升序排序" tabindex="0">有效期至 <span class="sort-ind" aria-hidden="true">↕</span></th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="cards-body"></tbody>
-          </table>
-        </div>
-        <div class="pager" id="cards-pager"></div>
-      </div>
-    </section>
-
-    <section id="view-reports" class="view">
-      <form class="panel filters" id="reports-form">
-        <div class="filter-grid">
-          <label>汇总方式
-            <select name="groupBy" id="report-group-by">
-              <option value="day">每日汇总</option>
-              <option value="employee">每人汇总</option>
-              <option value="door">每门汇总</option>
-            </select>
-          </label>
-          <label>开始时间
-            <input type="datetime-local" name="from" step="1">
-          </label>
-          <label>结束时间
-            <input type="datetime-local" name="to" step="1">
-          </label>
-          <label>人员（姓名 / 工号）
-            <input type="text" name="q" maxlength="50" placeholder="如 张三 / 10010">
-          </label>
-          <label>卡号
-            <input type="text" name="card" maxlength="50" placeholder="支持部分匹配">
-          </label>
-          <label>门
-            <select name="door" id="report-door">
-              <option value="">全部门</option>
-            </select>
-          </label>
-          <label>事件类型
-            <select name="eventType" id="report-event-type">
-              <option value="">全部类型</option>
-            </select>
-          </label>
-        </div>
-        <div class="filter-actions">
-          <button type="submit" class="btn primary">统计</button>
-          <button type="button" class="btn" id="reports-reset">重置</button>
-          <button type="button" class="btn" id="reports-export">导出 CSV</button>
-          <span class="hint" id="reports-export-note"></span>
-          <span class="hint">默认统计最近 7 天；进门=事件类型 11，出门=事件类型 10，其他=其余类型。</span>
-        </div>
-      </form>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>进出记录统计</h2>
-          <span class="meta" id="reports-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead id="reports-head"></thead>
-            <tbody id="reports-body"></tbody>
-          </table>
-        </div>
-        <div class="pager" id="reports-pager"></div>
-      </div>
-    </section>
-
-    <section id="view-alarms" class="view">
-      <form class="panel filters" id="alarms-form">
-        <div class="filter-grid">
-          <label>开始时间
-            <input type="datetime-local" name="from" step="1">
-          </label>
-          <label>结束时间
-            <input type="datetime-local" name="to" step="1">
-          </label>
-          <label>门
-            <select name="door" id="alarm-door">
-              <option value="">全部门</option>
-            </select>
-          </label>
-          <label>报警类型
-            <select name="alarmType" id="alarm-type">
-              <option value="">全部报警类型</option>
-            </select>
-          </label>
-          <label>关键字
-            <input type="text" name="q" maxlength="100" placeholder="照片文件名 / 备注">
-          </label>
-        </div>
-        <div class="filter-actions">
-          <button type="submit" class="btn primary">查询</button>
-          <button type="button" class="btn" id="alarms-reset">重置</button>
-          <span class="hint">TAlarm 只读查询；报警类型名称来自 TEventType。</span>
-        </div>
-      </form>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>报警记录（TAlarm）</h2>
-          <span class="meta" id="alarms-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>时间</th><th>记录ID</th><th>门</th><th>控制器</th><th>报警类型</th><th>照片文件</th><th>确认/处理时间</th><th>备注</th>
-              </tr>
-            </thead>
-            <tbody id="alarms-body"></tbody>
-          </table>
-        </div>
-        <div class="pager" id="alarms-pager"></div>
-      </div>
-    </section>
-
-    <section id="view-access" class="view">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>权限组（TACCESS）</h2>
-          <span class="meta" id="access-groups-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>权限组ID</th><th>名称</th><th>备注</th><th>上级权限组</th><th>关联门数</th></tr>
-            </thead>
-            <tbody id="access-groups-body"></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>权限组门关联（TAccessItems）</h2>
-          <span class="meta" id="access-items-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>权限组ID</th><th>权限组</th><th>门ID</th><th>门名称</th><th>控制器ID</th><th>控制器</th><th>DoorIndex</th><th>TzItem</th><th>Type</th><th>Forgive</th>
-              </tr>
-            </thead>
-            <tbody id="access-items-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section id="view-schedule" class="view">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>门开放时段（TDoorTime）</h2>
-          <span class="meta" id="doortime-meta"></span>
-        </div>
-        <div class="filters">
-          <label class="checkbox-label">
-            <input type="checkbox" id="doortime-include-deleted"> 显示 Deleted=1 的已删除时段
-          </label>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th><th>门</th><th>控制器</th><th>Item</th><th>名称</th><th>起始</th><th>结束</th><th>星期（一~日）</th><th>节假日</th><th>反潜</th><th>状态</th>
-              </tr>
-            </thead>
-            <tbody id="doortime-body"></tbody>
-          </table>
-        </div>
-        <p class="note">FrmTime/ToTime 在库内以 1899-12-30 为日期保存，仅时间部分有意义；Holiday=1 表示该时段适用于节假日规则（【推断】）。</p>
-      </div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>节假日（THoliday）</h2>
-          <span class="meta" id="holidays-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th><th>名称</th><th>开始</th><th>结束</th><th>分组</th><th>启用考勤</th><th>启用门禁</th><th>备注</th>
-              </tr>
-            </thead>
-            <tbody id="holidays-body"></tbody>
-          </table>
-        </div>
-        <p class="note">THoliday 当前表为空（0 行），页面仅按表结构只读展示。</p>
-      </div>
-    </section>
-
-    <section id="view-dict" class="view">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>部门维护（TDeptA）</h2>
-          <span class="meta" id="departments-meta"></span>
-        </div>
-        <form class="filters" id="dept-create-form">
-          <div class="filter-grid">
-            <label><span>部门名称 <span class="req">*</span></span>
-              <input type="text" name="deptName" maxlength="50" required placeholder="如 测试_部门">
-            </label>
-            <label>部门编码
-              <input type="text" name="deptCode" maxlength="50" placeholder="可空">
-            </label>
-            <label>备注
-              <input type="text" name="note" maxlength="50" placeholder="可空">
-            </label>
-          </div>
-          <div class="filter-actions">
-            <button type="submit" class="btn primary">新增部门</button>
-            <span class="hint">TDeptA 无软删除列：仅当未被 TEmployee / TUserDept 引用时允许物理删除，写入 TLog。</span>
-          </div>
-        </form>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>ID</th><th>部门名称</th><th>编码</th><th>备注</th><th>员工数（未删除）</th><th>操作</th></tr>
-            </thead>
-            <tbody id="departments-body"></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>职位维护（TJob）</h2>
-          <span class="meta" id="jobs-meta"></span>
-        </div>
-        <form class="filters" id="job-create-form">
-          <div class="filter-grid">
-            <label><span>职位名称 <span class="req">*</span></span>
-              <input type="text" name="jobName" maxlength="200" required placeholder="如 测试_职位">
-            </label>
-            <label>职位编码
-              <input type="text" name="jobCode" maxlength="50" placeholder="可空">
-            </label>
-            <label>备注
-              <input type="text" name="note" maxlength="200" placeholder="可空">
-            </label>
-          </div>
-          <div class="filter-actions">
-            <button type="submit" class="btn primary">新增职位</button>
-            <span class="hint">TJob 无软删除列：仅当未被 TEmployee.JobID 引用时允许物理删除，写入 TLog。</span>
-          </div>
-        </form>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>ID</th><th>职位名称</th><th>编码</th><th>备注</th><th>员工数（未删除）</th><th>操作</th></tr>
-            </thead>
-            <tbody id="jobs-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section id="view-doors" class="view">
-      <div class="panel" id="download-panel">
-        <div class="panel-head">
-          <h2>门禁数据下发（旧软件官方 UDP 接口，仅数据）</h2>
-          <button type="button" class="btn sm" id="download-refresh">刷新状态</button>
-        </div>
-        <div class="download-status" id="download-status">正在检测旧软件 UDP 控制接口…</div>
-        <div class="download-hint" id="download-hint" hidden></div>
-        <div class="download-bar">
-          <div class="download-all-actions">
-            <span class="meta">全部控制器（逐台顺序下发，一次一条）：</span>
-            <button type="button" class="btn sm" id="download-all-cards-all" disabled>下发全部卡</button>
-            <button type="button" class="btn sm" id="download-update-all" disabled>更新参数</button>
-          </div>
-          <form id="download-card-form" class="download-card-form">
-            <label>卡号
-              <input type="text" name="cardNo" inputmode="numeric" pattern="\d{1,50}" maxlength="50" required placeholder="TEmployee.CardNo（数字）">
-            </label>
-            <label>控制器
-              <select name="controlId" id="download-card-control">
-                <option value="0">全部控制器 (ControlID=0)</option>
-              </select>
-            </label>
-            <button type="submit" class="btn sm primary" id="download-card-submit" disabled>下发指定卡</button>
-          </form>
-        </div>
-        <div class="download-batch" id="download-batch">
-          <h3>批量下发（按人/卡搜索多选 + 多控制器）</h3>
-          <form id="download-batch-search-form" class="batch-search-form">
-            <label>搜索姓名 / 工号 / 卡号
-              <input type="search" id="download-batch-search" name="q" maxlength="50" placeholder="输入姓名 / 工号 / 卡号" autocomplete="off">
-            </label>
-            <button type="submit" class="btn sm" id="download-batch-search-btn">搜索</button>
-            <button type="button" class="btn sm" id="download-batch-select-all-results" disabled>全选当前结果</button>
-            <span class="meta" id="download-batch-search-meta"></span>
-          </form>
-          <div class="batch-search-results" id="download-batch-search-results" hidden></div>
-          <div class="batch-row">
-            <div class="batch-col">
-              <div class="batch-head">
-                <span class="meta">已选卡片（<span id="download-batch-card-count">0</span>/50）</span>
-                <button type="button" class="link-btn" id="download-batch-clear-cards" hidden>清空已选</button>
-              </div>
-              <div class="batch-tags" id="download-batch-tags"><span class="meta">尚未选择卡片，请先搜索并勾选</span></div>
-            </div>
-            <div class="batch-col">
-              <div class="batch-head">
-                <span class="meta">目标控制器（<span id="download-batch-control-count">0</span>/10）</span>
-                <label class="checkbox-label"><input type="checkbox" id="download-batch-control-all"> 全选控制器</label>
-              </div>
-              <div class="batch-controllers" id="download-batch-controllers"><span class="meta">正在加载控制器…</span></div>
-            </div>
-          </div>
-          <div class="batch-actions">
-            <button type="button" class="btn sm primary" id="download-batch-submit" disabled>批量下发</button>
-            <span class="meta">按“每张卡 × 每台控制器”逐条发送 DownloadCard（串行、独立结果）；不使用 ControlID=0。</span>
-          </div>
-          <div class="download-result" id="download-batch-result" hidden></div>
-        </div>
-        <div class="download-result" id="download-result" hidden></div>
-        <p class="note">仅支持 DownloadCards（下发全部卡到指定控制器）、DownloadCard（下发指定卡，ControlID=0 表示全部控制器）、Update（更新指定控制器参数）三种数据命令；不提供开门/关门/锁门/报警等控制。每次操作都会二次确认并写入实体控制器，需先在旧软件 Config.ini 的 [RUNCONFIG] 配置 ServerPort 并重启 AccessMain。</p>
-      </div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>门列表（TDoor）</h2>
-          <span class="meta" id="doors-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>门ID</th><th>门名称</th><th>控制器</th><th>IP : 端口</th><th>门启用</th><th>控制器在线</th><th>反潜</th><th>最后更新</th>
-              </tr>
-            </thead>
-            <tbody id="doors-body"></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>控制器 / 设备（TControl）</h2>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th><th>名称</th><th>序列号</th><th>类型</th><th>IP : 端口</th><th>启用</th><th>在线</th><th>最后更新</th><th>下发操作</th>
-              </tr>
-            </thead>
-            <tbody id="controls-body"></tbody>
-          </table>
-        </div>
-        <p class="note">“在线”来自数据库 TControl.Online 字段，更新时间见“最后更新”；本服务不直接连接任何门禁设备，数据下发均经旧门禁软件官方 UDP 接口。</p>
-      </div>
-    </section>
-
-    <section id="view-errors" class="view">
-      <form class="panel filters" id="error-logs-form">
-        <div class="filter-grid">
-          <label>级别
-            <select name="level">
-              <option value="">全部级别</option>
-              <option value="error">error</option>
-              <option value="warn">warn</option>
-            </select>
-          </label>
-          <label>来源
-            <select name="source">
-              <option value="">全部来源</option>
-              <option value="server">server</option>
-              <option value="http">http</option>
-              <option value="db">db</option>
-              <option value="control-download">control-download</option>
-              <option value="client">client</option>
-              <option value="uncaught">uncaught</option>
-            </select>
-          </label>
-          <label>关键字
-            <input type="text" name="q" maxlength="100" placeholder="消息 / 堆栈 / 上下文">
-          </label>
-          <label>开始日期
-            <input type="date" name="from">
-          </label>
-          <label>结束日期
-            <input type="date" name="to">
-          </label>
-        </div>
-        <div class="filter-actions">
-          <button type="submit" class="btn primary">查询</button>
-          <button type="button" class="btn" id="error-logs-reset">重置</button>
-          <button type="button" class="btn" id="error-logs-refresh">刷新</button>
-          <button type="button" class="btn" id="error-logs-export">导出 CSV</button>
-          <button type="button" class="btn danger" id="error-logs-clear">清空日志</button>
-          <button type="button" class="btn" id="error-logs-test-client">测试前端上报</button>
-          <span class="hint" id="error-logs-export-note"></span>
-          <span class="hint">内存保留最近 500 条；文件按天写入 logs/error-YYYY-MM-DD.log（保留 10 天、单文件上限 5MB）。点击行展开堆栈/上下文；清空不可恢复。</span>
-        </div>
-      </form>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>错误日志</h2>
-          <span class="meta" id="error-logs-meta"></span>
-        </div>
-        <div class="table-wrap">
-          <table id="error-logs-table">
-            <thead>
-              <tr>
-                <th>时间</th><th>级别</th><th>来源</th><th>消息</th>
-              </tr>
-            </thead>
-            <tbody id="error-logs-body"></tbody>
-          </table>
-        </div>
-        <div class="pager" id="error-logs-pager"></div>
-      </div>
-    </section>
-  </main>
-
-  <div class="modal-backdrop" id="employee-edit-modal" hidden>
+  <!-- 人员编辑：右侧抽屉 -->
+  <div class="modal-backdrop drawer-backdrop" id="employee-edit-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="employee-edit-title">
       <div class="modal-head">
         <h2 id="employee-edit-title">编辑员工</h2>
@@ -667,39 +861,39 @@
         <form id="employee-edit-form">
           <input type="hidden" name="employeeId">
           <div class="filter-grid">
-            <label>姓名
+            <label class="field">姓名
               <input type="text" name="employeeName" maxlength="50" placeholder="可留空">
             </label>
-            <label><span>工号 <span class="req">*</span></span>
+            <label class="field"><span>工号 <span class="req">*</span></span>
               <input type="text" name="employeeCode" maxlength="50" required>
             </label>
-            <label>卡号
+            <label class="field full">卡号
               <input type="text" name="cardNo" maxlength="50" max="16777215" inputmode="numeric" placeholder="留空=解绑" title="纯数字，0-16777215（24 位）">
               <span class="hint">纯数字，≤16777215（24位）；留空=解绑；历史高卡号不修改时不校验</span>
             </label>
-            <label>部门
+            <label class="field">部门
               <select name="deptId" id="edit-dept">
                 <option value="0">未分配</option>
               </select>
             </label>
-            <label>职位
+            <label class="field">职位
               <select name="jobId" id="edit-job">
                 <option value="0">未分配</option>
               </select>
             </label>
-            <label>性别
+            <label class="field">性别
               <select name="sex">
                 <option value="0">男</option>
                 <option value="1">女</option>
               </select>
             </label>
-            <label>出生日期
+            <label class="field">出生日期
               <input type="date" name="birthday">
             </label>
-            <label>有效期至
+            <label class="field">有效期至
               <input type="date" name="endDate" required>
             </label>
-            <label>备注
+            <label class="field full">备注
               <input type="text" name="note" maxlength="50" placeholder="Note1">
             </label>
           </div>
@@ -710,15 +904,16 @@
             <span class="hint" id="employee-edit-state"></span>
           </div>
         </form>
-        <div class="modal-actions">
+        <div class="modal-actions status-actions">
           <button type="button" class="btn" id="employee-toggle-status">停用</button>
-          <button type="button" class="btn" id="employee-toggle-blacklist">移入黑名单</button>
-          <span class="hint">停用/启用 = EmpEnable；黑名单 = TEmployee.isBlackCard（旧软件黑名单来源字段）。操作立即写库并写 TLog。</span>
+          <button type="button" class="btn warn-btn" id="employee-toggle-blacklist">移入黑名单</button>
+          <span class="hint">停用/启用 = EmpEnable；黑名单 = TEmployee.isBlackCard（旧软件黑名单来源字段）。操作前二次确认，立即写库并写 TLog；旧 AccessMain 需人工重启后生效。</span>
         </div>
       </div>
     </div>
   </div>
 
+  <!-- 换卡 / 绑卡 -->
   <div class="modal-backdrop" id="card-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="card-modal-title">
       <div class="modal-head">
@@ -730,7 +925,7 @@
         <form id="card-form">
           <input type="hidden" name="employeeId">
           <div class="filter-grid">
-            <label><span>新卡号 <span class="req">*</span></span>
+            <label class="field full"><span>新卡号 <span class="req">*</span></span>
               <input type="text" name="cardNo" maxlength="50" max="16777215" inputmode="numeric" required placeholder="卡号不可与其他员工重复" title="纯数字，0-16777215（24 位）">
               <span class="hint">纯数字，≤16777215（24位）；不可与其他员工重复</span>
             </label>
@@ -739,13 +934,14 @@
           <div class="modal-actions">
             <button type="submit" class="btn primary" id="card-submit">保存</button>
             <button type="button" class="btn" id="card-cancel">取消</button>
-            <span class="hint">卡号重复返回 409；解绑请在卡片列表点击“解绑”。</span>
+            <span class="hint">卡号重复返回 409；解绑请在卡片列表点击“解绑”。改卡只写数据库，不自动下发控制器。</span>
           </div>
         </form>
       </div>
     </div>
   </div>
 
+  <!-- 编辑部门 -->
   <div class="modal-backdrop" id="dept-edit-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dept-edit-title">
       <div class="modal-head">
@@ -756,13 +952,13 @@
         <form id="dept-edit-form">
           <input type="hidden" name="deptId">
           <div class="filter-grid">
-            <label><span>部门名称 <span class="req">*</span></span>
+            <label class="field"><span>部门名称 <span class="req">*</span></span>
               <input type="text" name="deptName" maxlength="50" required>
             </label>
-            <label>部门编码
+            <label class="field">部门编码
               <input type="text" name="deptCode" maxlength="50">
             </label>
-            <label>备注
+            <label class="field full">备注
               <input type="text" name="note" maxlength="50">
             </label>
           </div>
@@ -775,6 +971,7 @@
     </div>
   </div>
 
+  <!-- 编辑职位 -->
   <div class="modal-backdrop" id="job-edit-modal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="job-edit-title">
       <div class="modal-head">
@@ -785,13 +982,13 @@
         <form id="job-edit-form">
           <input type="hidden" name="jobId">
           <div class="filter-grid">
-            <label><span>职位名称 <span class="req">*</span></span>
+            <label class="field"><span>职位名称 <span class="req">*</span></span>
               <input type="text" name="jobName" maxlength="200" required>
             </label>
-            <label>职位编码
+            <label class="field">职位编码
               <input type="text" name="jobCode" maxlength="50">
             </label>
-            <label>备注
+            <label class="field full">备注
               <input type="text" name="note" maxlength="200">
             </label>
           </div>
@@ -804,9 +1001,34 @@
     </div>
   </div>
 
-  <footer class="footer">
-    数据来源 AXData · 白名单写库（人员/卡片/部门/职位 + TLog）· 数据下发经旧软件 UDP 接口（仅三种数据命令）· 不修改现有门禁软件文件，无开门等控制
-  </footer>
+  <!-- 通用右侧详情抽屉 -->
+  <div class="drawer-backdrop" id="detail-drawer" hidden>
+    <div class="drawer" role="dialog" aria-modal="true" aria-labelledby="detail-drawer-title">
+      <div class="drawer-head">
+        <h3 id="detail-drawer-title">详情</h3>
+        <button type="button" class="btn sm" id="detail-drawer-close">关闭</button>
+      </div>
+      <div class="drawer-body" id="detail-drawer-body"></div>
+    </div>
+  </div>
+
+  <!-- 应用内结构化二次确认弹窗（替代浏览器原生 confirm） -->
+  <div class="modal-backdrop" id="confirm-modal" hidden>
+    <div class="modal confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+      <div class="modal-head">
+        <h3 id="confirm-title">确认操作</h3>
+        <button type="button" class="btn sm" id="confirm-close" aria-label="关闭确认弹窗">×</button>
+      </div>
+      <div class="modal-body" id="confirm-body"></div>
+      <p class="form-error" id="confirm-error" role="alert" hidden></p>
+      <div class="modal-foot">
+        <button type="button" class="btn" id="confirm-cancel">取消</button>
+        <button type="button" class="btn danger" id="confirm-ok">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
   <script src="/app.js"></script>
 </body>

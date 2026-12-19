@@ -4,12 +4,15 @@
   const state = {
     view: 'overview',
     meta: null,
-    events: { page: 1, filters: {} },
+    events: { page: 1, filters: {}, rows: [] },
     employees: { page: 1, filters: {}, sort: null, order: null, rows: [] },
     cards: { page: 1, filters: {}, sort: null, order: null, rows: [] },
-    reports: { page: 1, filters: {} },
-    alarms: { page: 1, filters: {} },
-    errors: { page: 1, filters: {}, expandedId: null, data: null },
+    reports: { page: 1, filters: {}, rows: [] },
+    alarms: { page: 1, filters: {}, rows: [] },
+    errors: { page: 1, filters: {}, expandedId: null, data: null, summary: null },
+    accessGroups: [],
+    accessItems: [],
+    overviewRecent: [],
     departments: [],
     jobs: [],
     doortimeIncludeDeleted: false,
@@ -60,22 +63,105 @@
     return `${year}-${pad2(month)}-${pad2(Math.min(day, lastDay))}`;
   }
 
+  function toast(message, kind) {
+    const box = $('#toasts');
+    if (!box || message === null || message === undefined || message === '') return;
+    const el = document.createElement('div');
+    el.className = 'toast ' + (kind || 'info');
+    const text = document.createElement('span');
+    text.textContent = String(message);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.setAttribute('aria-label', '关闭提示');
+    close.textContent = '×';
+    close.addEventListener('click', () => el.remove());
+    el.append(text, close);
+    box.appendChild(el);
+    while (box.children.length > 4) box.firstElementChild.remove();
+    setTimeout(() => { if (el.parentNode) el.remove(); }, 4600);
+  }
+
+  const CONFIRM_STATE = { resolve: null, returnFocus: null };
+
+  function settleConfirm(confirmed) {
+    const modal = $('#confirm-modal');
+    const resolve = CONFIRM_STATE.resolve;
+    CONFIRM_STATE.resolve = null;
+    const returnFocus = CONFIRM_STATE.returnFocus;
+    CONFIRM_STATE.returnFocus = null;
+    if (modal) modal.hidden = true;
+    if (returnFocus && typeof returnFocus.focus === 'function' && document.contains(returnFocus)) {
+      try { returnFocus.focus(); } catch (err) { /* ignore */ }
+    }
+    if (resolve) resolve(!!confirmed);
+  }
+
+  function confirmDialog(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const modal = $('#confirm-modal');
+    const titleEl = $('#confirm-title');
+    const bodyEl = $('#confirm-body');
+    const errorEl = $('#confirm-error');
+    const okBtn = $('#confirm-ok');
+    const cancelBtn = $('#confirm-cancel');
+    if (!modal || !titleEl || !bodyEl || !okBtn || !cancelBtn) return Promise.resolve(false);
+    if (CONFIRM_STATE.resolve) settleConfirm(false);
+    CONFIRM_STATE.returnFocus = document.activeElement;
+    titleEl.textContent = opts.title || '确认操作';
+    const rows = Array.isArray(opts.rows) ? opts.rows : [];
+    const summaryHtml = opts.summary
+      ? `<div class="confirm-summary">${esc(opts.summary)}</div>`
+      : '';
+    const rowsHtml = rows.length
+      ? `<div class="confirm-kv">${rows.map((pair) => {
+          const label = Array.isArray(pair) ? pair[0] : '';
+          const value = Array.isArray(pair) ? pair[1] : '';
+          return `<div><b>${esc(label)}</b><span>${esc(value)}</span></div>`;
+        }).join('')}</div>`
+      : '';
+    const danger = opts.tone === 'danger' || opts.tone === 'warn';
+    const warningHtml = opts.warning
+      ? `<div class="callout ${opts.tone === 'danger' ? 'bad' : 'warn'}"><span aria-hidden="true">${opts.tone === 'danger' ? '⛔' : '⚠'}</span><div>${esc(opts.warning)}</div></div>`
+      : '';
+    bodyEl.innerHTML = summaryHtml + rowsHtml + warningHtml;
+    if (errorEl) {
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+    }
+    okBtn.textContent = opts.confirmText || '确认';
+    okBtn.className = 'btn ' + (opts.tone === 'warn' ? 'warn' : 'danger');
+    okBtn.disabled = false;
+    cancelBtn.textContent = opts.cancelText || '取消';
+    modal.hidden = false;
+    const promise = new Promise((resolve) => { CONFIRM_STATE.resolve = resolve; });
+    cancelBtn.focus();
+    return promise;
+  }
+
   function showError(msg) {
     const el = $('#alert');
-    el.className = 'alert';
-    el.textContent = msg;
+    if (el) {
+      el.className = 'alert';
+      el.textContent = msg;
+    }
+    toast(msg, 'bad');
   }
 
   function showNotice(msg) {
     const el = $('#alert');
-    el.className = 'alert success';
-    el.textContent = msg;
+    if (el) {
+      el.className = 'alert success';
+      el.textContent = msg;
+    }
+    toast(msg, 'ok');
   }
 
   function clearError() {
     const el = $('#alert');
-    el.className = 'alert hidden';
-    el.textContent = '';
+    if (el) {
+      el.className = 'alert hidden';
+      el.textContent = '';
+    }
   }
 
   async function doAction(label, fn) {
@@ -321,6 +407,253 @@
     if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
   }
 
+  // ---------------- 通用右侧详情抽屉 / 图表 ----------------
+  let drawerReturnFocus = null;
+
+  function openDetailDrawer(title, html) {
+    const backdrop = $('#detail-drawer');
+    const titleEl = $('#detail-drawer-title');
+    const bodyEl = $('#detail-drawer-body');
+    if (!backdrop || !titleEl || !bodyEl) return;
+    drawerReturnFocus = document.activeElement;
+    titleEl.textContent = title || '详情';
+    bodyEl.innerHTML = html || '';
+    backdrop.hidden = false;
+  }
+
+  function closeDetailDrawer() {
+    const backdrop = $('#detail-drawer');
+    const bodyEl = $('#detail-drawer-body');
+    if (!backdrop) return;
+    backdrop.hidden = true;
+    if (bodyEl) bodyEl.innerHTML = '';
+    if (drawerReturnFocus && typeof drawerReturnFocus.focus === 'function' && document.contains(drawerReturnFocus)) {
+      try { drawerReturnFocus.focus(); } catch (err) { /* ignore */ }
+    }
+    drawerReturnFocus = null;
+  }
+
+  function detailKv(pairs) {
+    return `<dl class="kv-list">${pairs.map(([k, v]) =>
+      `<dt>${esc(k)}</dt><dd>${esc(v === null || v === undefined || v === '' ? '—' : v)}</dd>`).join('')}</dl>`;
+  }
+
+  function eventDetailHtml(r) {
+    return [
+      '<div class="health-item"><span class="badge muted">只读记录</span> 数据来自 <span class="mono">TEvent</span>，照片列为库内文件名/路径（不显示缩略图）。</div>',
+      '<div class="detail-section"><h4>记录字段</h4>',
+      detailKv([
+        ['时间', r.time],
+        ['记录ID', r.eventId],
+        ['事件类型', `${r.eventTypeName || '—'} (#${r.eventType === undefined || r.eventType === null ? '—' : r.eventType})`],
+        ['人员ID', r.employeeId],
+        ['姓名', r.employeeName || '（无/未匹配）'],
+        ['工号', r.employeeCode],
+        ['卡号', r.cardNo],
+        ['门', r.doorName],
+        ['门ID', r.doorId],
+        ['控制器', r.controlName],
+        ['照片文件', r.photo]
+      ]),
+      '</div>'
+    ].join('');
+  }
+
+  function alarmDetailHtml(r) {
+    return [
+      '<div class="health-item"><span class="badge muted">只读记录</span> 数据来自 <span class="mono">TAlarm</span>，报警类型名称来自 <span class="mono">TEventType</span>。</div>',
+      '<div class="detail-section"><h4>报警字段</h4>',
+      detailKv([
+        ['时间', r.time],
+        ['记录ID', r.eventId],
+        ['报警类型', `${r.alarmTypeName || '—'} (#${r.alarmType === undefined || r.alarmType === null ? '—' : r.alarmType})`],
+        ['门', r.doorName],
+        ['门ID', r.doorId],
+        ['控制器', r.controlName],
+        ['控制器ID', r.controlId],
+        ['照片文件', r.photo],
+        ['确认/处理时间', r.arFormTime],
+        ['Modify', r.modify],
+        ['备注', r.note]
+      ]),
+      '</div>'
+    ].join('');
+  }
+
+  function accessGroupDetailHtml(g) {
+    const items = Array.isArray(g.items) ? g.items : [];
+    const rows = items.length ? items.map((it) => `
+      <tr>
+        <td class="mono num">${esc(it.doorId)}</td>
+        <td>${esc(it.doorName || '—')}</td>
+        <td class="mono num">${it.controlId === null || it.controlId === undefined ? '—' : esc(it.controlId)}</td>
+        <td>${esc(it.controlName || '—')}</td>
+        <td class="mono num">${esc(it.doorIndex)}</td>
+        <td class="mono num">${esc(it.tzItem)}</td>
+        <td class="mono num">${esc(it.type)}</td>
+        <td>${it.forgive ? '<span class="badge warn">是</span>' : '<span class="badge muted">否</span>'}</td>
+      </tr>`).join('') : emptyRow(8, '该权限组暂无门关联');
+    return [
+      '<div class="health-item"><span class="badge muted">只读</span> 权限组与门关联来自 <span class="mono">TACCESS / TAccessItems</span>。</div>',
+      '<div class="detail-section"><h4>权限组</h4>',
+      detailKv([
+        ['权限组ID', g.accessId],
+        ['名称', g.accessName],
+        ['备注', g.note],
+        ['上级权限组', g.upAccessId === null || g.upAccessId === undefined ? '无' : g.upAccessId],
+        ['关联门数', items.length]
+      ]),
+      '</div>',
+      `<div class="detail-section"><h4>门关联明细（${items.length} 条）</h4>`,
+      '<div class="table-wrap"><table><thead><tr><th>门ID</th><th>门名称</th><th>控制器ID</th><th>控制器</th><th>DoorIndex</th><th>TzItem</th><th>Type</th><th>Forgive</th></tr></thead>',
+      `<tbody>${rows}</tbody></table></div></div>`
+    ].join('');
+  }
+
+  function accessItemDetailHtml(it) {
+    return [
+      '<div class="health-item"><span class="badge muted">只读</span> 权限组门关联来自 <span class="mono">TAccessItems</span>。</div>',
+      '<div class="detail-section"><h4>关联字段</h4>',
+      detailKv([
+        ['权限组ID', it.accessId],
+        ['权限组', it.accessName],
+        ['门ID', it.doorId],
+        ['门名称', it.doorName],
+        ['控制器ID', it.controlId],
+        ['控制器', it.controlName],
+        ['DoorIndex', it.doorIndex],
+        ['TzItem', it.tzItem],
+        ['Type', it.type],
+        ['Forgive', it.forgive ? '是' : '否']
+      ]),
+      '</div>'
+    ].join('');
+  }
+
+  function openBoundaryInfo() {
+    openDetailDrawer('系统边界与操作约束说明', `
+      <div class="health-list">
+        <div class="health-item"><span class="badge ok">只读</span><strong>查询：</strong>所有查询接口经 <span class="mono">assertReadOnly()</span> 强制为单条 SELECT，只读访问 AXData，不写库。</div>
+        <div class="health-item"><span class="badge ok">白名单</span><strong>写库：</strong>仅人员、卡片、部门、职位白名单写接口可写库并写入 <span class="mono">TLog</span>；其他非 GET / HEAD 请求返回 405。</div>
+        <div class="health-item"><span class="badge udp">UDP</span><strong>数据命令：</strong>仅 <span class="mono">DownloadCards</span>（下发全部卡到指定控制器）、<span class="mono">DownloadCard</span>（下发指定卡）、<span class="mono">Update</span>（更新指定控制器参数）三种；<strong>无开门/关门/锁门/报警控制，严禁清卡/初始化。</strong></div>
+        <div class="health-item"><span class="badge warn">重启</span><strong>旧软件加载：</strong>人员新增/修改/停用/启用/黑名单、卡片、部门、职位变更后，旧 <span class="mono">AccessMain</span> 需人工重启才会重新加载；本系统不修改、不重启旧软件。</div>
+        <div class="health-item"><span class="badge warn">核对</span><strong>下发结果：</strong>UDP 下发为异步受理，需结合旧门禁软件 <span class="mono">TLog</span> 核对实际结果。</div>
+        <div class="health-item"><span class="badge bad">注意</span><strong>访问控制：</strong>本服务默认仅本机 127.0.0.1:8099，无登录鉴权，请勿暴露到不可信网络。</div>
+      </div>`);
+  }
+
+  function niceAxisMax(max) {
+    const m = Math.max(1, Number(max) || 0);
+    return Math.max(4, Math.ceil(m / 4) * 4);
+  }
+
+  function renderBarChart(container, categories, series) {
+    if (!container) return;
+    const cats = Array.isArray(categories) ? categories : [];
+    const list = Array.isArray(series) ? series : [];
+    let rawMax = 0;
+    for (const s of list) {
+      for (const v of (s.values || [])) {
+        const n = Number(v) || 0;
+        if (n > rawMax) rawMax = n;
+      }
+    }
+    if (!cats.length || rawMax <= 0 || !list.length) {
+      container.innerHTML = '<div class="chart-empty">暂无统计数据</div>';
+      return;
+    }
+    const W = 640, H = 220, left = 40, right = 12, top = 14, bottom = 42;
+    const plotW = W - left - right;
+    const plotH = H - top - bottom;
+    const baseY = top + plotH;
+    const yMax = niceAxisMax(rawMax);
+    const n = cats.length;
+    const groupW = plotW / n;
+    const zoneW = groupW * 0.72;
+    const barW = Math.max(2, (zoneW / list.length) - 1.5);
+    const parts = [];
+    for (let t = 0; t <= 4; t++) {
+      const val = Math.round((yMax * t) / 4);
+      const y = baseY - (plotH * t) / 4;
+      parts.push(`<line x1="${left}" y1="${y.toFixed(1)}" x2="${W - right}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/>`);
+      parts.push(`<text x="${left - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${esc(val)}</text>`);
+    }
+    const rotate = n > 7;
+    for (let i = 0; i < n; i++) {
+      const gx = left + i * groupW + (groupW - zoneW) / 2;
+      for (let sIdx = 0; sIdx < list.length; sIdx++) {
+        const s = list[sIdx];
+        const val = Number((s.values || [])[i]) || 0;
+        const h = (plotH * val) / yMax;
+        if (h > 0) {
+          const x = gx + sIdx * (zoneW / list.length);
+          const y = baseY - h;
+          parts.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${esc(s.color || '#1d4ed8')}"><title>${esc(`${cats[i]} · ${s.name || ''}: ${val}`)}</title></rect>`);
+        }
+      }
+      const cx = left + i * groupW + groupW / 2;
+      const fullLabel = String(cats[i] === null || cats[i] === undefined ? '' : cats[i]);
+      const maxChars = rotate ? 7 : 10;
+      const label = fullLabel.length > maxChars ? fullLabel.slice(0, maxChars - 1) + '…' : fullLabel;
+      if (rotate) {
+        parts.push(`<text x="${cx.toFixed(1)}" y="${(baseY + 12).toFixed(1)}" transform="rotate(-28 ${cx.toFixed(1)} ${(baseY + 12).toFixed(1)})" text-anchor="end" font-size="10" fill="#64748b">${esc(label)}</text>`);
+      } else {
+        parts.push(`<text x="${cx.toFixed(1)}" y="${(baseY + 16).toFixed(1)}" text-anchor="middle" font-size="10" fill="#64748b">${esc(label)}</text>`);
+      }
+    }
+    container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">${parts.join('')}</svg>`;
+  }
+
+  function renderOverviewChart(rows) {
+    const list = Array.isArray(rows) ? rows.slice().sort((a, b) => String(a.day).localeCompare(String(b.day))) : [];
+    const meta = $('#overview-chart-meta');
+    const chart = $('#overview-chart');
+    if (meta) {
+      if (!list.length) {
+        meta.textContent = '近 7 日暂无数据';
+      } else {
+        const total = list.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+        meta.textContent = `${list[0].day} ~ ${list[list.length - 1].day} · 共 ${fmtNum(total)} 条`;
+      }
+    }
+    renderBarChart(chart, list.map((r) => String(r.day || '').slice(5)), [
+      { name: '进门', color: '#059669', values: list.map((r) => Number(r.inCount) || 0) },
+      { name: '出门', color: '#2563eb', values: list.map((r) => Number(r.outCount) || 0) },
+      { name: '其他', color: '#d97706', values: list.map((r) => Number(r.otherCount) || 0) }
+    ]);
+    if (chart) chart.setAttribute('aria-label', '近 7 日进出流量趋势图');
+  }
+
+  function renderOverviewHealth() {
+    const box = $('#overview-health');
+    if (!box) return;
+    box.innerHTML = `<div class="health-list">
+      <div class="health-item"><span class="badge ok">只读</span><strong>查询边界：</strong>查询经 <span class="mono">assertReadOnly()</span> 强制为单条 SELECT，不写库。</div>
+      <div class="health-item"><span class="badge ok">白名单</span><strong>写库范围：</strong>仅人员 / 卡片 / 部门 / 职位白名单接口写入并记 <span class="mono">TLog</span>；其余非 GET 请求返回 405。</div>
+      <div class="health-item"><span class="badge udp">UDP</span><strong>数据下发：</strong>仅支持 <span class="mono">DownloadCards</span> / <span class="mono">DownloadCard</span> / <span class="mono">Update</span> 三种数据命令；严禁清卡 / 初始化，无开门/关门/锁门/报警控制。</div>
+      <div class="health-item"><span class="badge warn">重启</span><strong>旧软件加载：</strong>人员、卡片、部门、职位变更后，旧 <span class="mono">AccessMain</span> 需人工重启才会重新加载。</div>
+      <div class="health-item"><span class="badge bad">注意</span><strong>访问控制：</strong>本机服务无登录鉴权，请勿暴露到不可信网络。</div>
+    </div>`;
+  }
+
+  function wireClickableRows(containerId, rowSelector, onActivate) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    container.addEventListener('click', (e) => {
+      if (e.target.closest('button, a, input, select, textarea')) return;
+      const tr = e.target.closest(rowSelector);
+      if (!tr) return;
+      onActivate(tr, e);
+    });
+    container.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const tr = e.target.closest(rowSelector);
+      if (!tr) return;
+      e.preventDefault();
+      onActivate(tr, e);
+    });
+  }
+
   async function loadMeta() {
     try {
       state.meta = await api('/api/meta');
@@ -361,53 +694,65 @@
 
   // ---------------- 概览 ----------------
   async function loadOverview() {
-    const [ov, recent] = await Promise.all([
+    const range = defaultReportRange();
+    const [ov, recent, report] = await Promise.all([
       api('/api/overview'),
-      api('/api/events', { pageSize: 10 })
+      api('/api/events', { pageSize: 10 }),
+      api('/api/reports/events', { groupBy: 'day', from: range.from, to: range.to, page: 1, pageSize: 7 }).catch(() => null)
     ]);
+    state.overviewRecent = Array.isArray(recent.rows) ? recent.rows : [];
 
+    const deviceClass = ov.devices.controlsTotal > 0 && ov.devices.controlsOnline >= ov.devices.controlsTotal ? 'ok' : 'warn';
     const stats = [
       {
+        cls: '',
         label: '人员总数',
         value: fmtNum(ov.employees.total),
         sub: `正常 ${fmtNum(ov.employees.active)} · 停用 ${fmtNum(ov.employees.disabled)} · 已删除 ${fmtNum(ov.employees.deleted)}`
       },
       {
+        cls: '',
         label: '卡片数',
         value: fmtNum(ov.cards.total),
         sub: '未删除人员的卡号去重'
       },
       {
+        cls: 'ok',
         label: '今日进出条数',
         value: fmtNum(ov.today.events),
         sub: `${ov.today.date} · 最新 ${ov.today.latestEventTime || '—'}`
       },
       {
+        cls: deviceClass,
         label: '在线控制器',
-        value: `${ov.devices.controlsOnline} <small>/ ${ov.devices.controlsTotal}</small>`,
+        value: `${fmtNum(ov.devices.controlsOnline)} <small>/ ${fmtNum(ov.devices.controlsTotal)}</small>`,
         sub: '库内 Online 字段（非实时探测）'
       },
       {
+        cls: 'udp',
         label: '门',
-        value: `${ov.devices.doorsEnabled} <small>/ ${ov.devices.doorsTotal}</small>`,
+        value: `${fmtNum(ov.devices.doorsEnabled)} <small>/ ${fmtNum(ov.devices.doorsTotal)}</small>`,
         sub: '启用 / 总数'
       }
     ];
 
     $('#overview-stats').innerHTML = stats.map((s) => `
-      <div class="stat">
-        <div class="label">${esc(s.label)}</div>
-        <div class="value">${s.value}</div>
-        <div class="sub">${esc(s.sub)}</div>
+      <div class="kpi ${s.cls}">
+        <div class="k-label">${esc(s.label)}</div>
+        <div class="k-val">${s.value}</div>
+        <div class="k-sub">${esc(s.sub)}</div>
       </div>`).join('');
 
+    renderOverviewChart(report && Array.isArray(report.rows) ? report.rows : []);
+    renderOverviewHealth();
+
     const tbody = $('#overview-recent');
-    if (!recent.rows.length) {
+    if (!state.overviewRecent.length) {
       tbody.innerHTML = emptyRow(7, '暂无进出记录');
       return;
     }
-    tbody.innerHTML = recent.rows.map((r) => `
-      <tr>
+    tbody.innerHTML = state.overviewRecent.map((r) => `
+      <tr class="clickable" tabindex="0" data-overview-event-id="${esc(r.eventId)}">
         <td class="mono">${esc(r.time || '')}</td>
         <td>${employeeCell(r)}</td>
         <td class="mono">${esc(r.employeeCode || '—')}</td>
@@ -418,17 +763,24 @@
       </tr>`).join('');
   }
 
+  function openEventById(id) {
+    const row = state.overviewRecent.concat(state.events.rows).find((r) => String(r.eventId) === String(id));
+    if (!row) return;
+    openDetailDrawer(`进出记录 #${row.eventId}`, eventDetailHtml(row));
+  }
+
   // ---------------- 进出记录 ----------------
   async function loadEvents() {
     const st = state.events;
     const data = await api('/api/events', Object.assign({}, st.filters, { page: st.page }));
+    st.rows = Array.isArray(data.rows) ? data.rows : [];
     $('#events-meta').textContent = `共 ${fmtNum(data.total)} 条`;
     const tbody = $('#events-body');
-    if (!data.rows.length) {
+    if (!st.rows.length) {
       tbody.innerHTML = emptyRow(8, '没有符合条件的记录');
     } else {
-      tbody.innerHTML = data.rows.map((r) => `
-        <tr>
+      tbody.innerHTML = st.rows.map((r) => `
+        <tr class="clickable" tabindex="0" data-event-id="${esc(r.eventId)}">
           <td class="mono">${esc(r.time || '')}</td>
           <td>${employeeCell(r)}</td>
           <td class="mono">${esc(r.employeeCode || '—')}</td>
@@ -647,7 +999,37 @@
   async function loadReports() {
     const st = state.reports;
     const data = await api('/api/reports/events', Object.assign({}, st.filters, { page: st.page }));
+    st.rows = Array.isArray(data.rows) ? data.rows : [];
     $('#reports-meta').textContent = `${data.groupLabel} · 共 ${fmtNum(data.total)} 组`;
+
+    const chartRows = data.groupBy === 'day'
+      ? st.rows.slice().sort((a, b) => String(a.day).localeCompare(String(b.day)))
+      : st.rows.slice();
+    const chartRowsLimited = chartRows.slice(0, 12);
+    const chartTitle = $('#reports-chart-title');
+    if (chartTitle) {
+      if (!chartRowsLimited.length) {
+        chartTitle.textContent = '汇总对比图表';
+      } else if (data.groupBy === 'day') {
+        chartTitle.textContent = `按日汇总对比图（${chartRowsLimited.length} 天）`;
+      } else if (data.groupBy === 'employee') {
+        chartTitle.textContent = `人员汇总对比图（显示 ${chartRowsLimited.length} 组 / 共 ${fmtNum(data.total)} 组）`;
+      } else {
+        chartTitle.textContent = `门汇总对比图（显示 ${chartRowsLimited.length} 组 / 共 ${fmtNum(data.total)} 组）`;
+      }
+    }
+    const chartLabels = chartRowsLimited.map((r) => data.groupBy === 'day'
+      ? String(r.day || '').slice(5)
+      : data.groupBy === 'employee'
+        ? (r.employeeName || `#${r.employeeId}`)
+        : (r.doorName || `#${r.doorId}`));
+    renderBarChart($('#reports-chart'), chartLabels, [
+      { name: '进门', color: '#059669', values: chartRowsLimited.map((r) => Number(r.inCount) || 0) },
+      { name: '出门', color: '#2563eb', values: chartRowsLimited.map((r) => Number(r.outCount) || 0) },
+      { name: '其他', color: '#d97706', values: chartRowsLimited.map((r) => Number(r.otherCount) || 0) }
+    ]);
+    const chartEl = $('#reports-chart');
+    if (chartEl) chartEl.setAttribute('aria-label', `报表分组对比图：${data.groupLabel}`);
 
     const head = $('#reports-head');
     const tbody = $('#reports-body');
@@ -662,10 +1044,10 @@
     }
     head.innerHTML = `<tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>`;
 
-    if (!data.rows.length) {
+    if (!st.rows.length) {
       tbody.innerHTML = emptyRow(cols, '没有符合条件的统计数据');
     } else {
-      tbody.innerHTML = data.rows.map((r) => {
+      tbody.innerHTML = st.rows.map((r) => {
         if (data.groupBy === 'day') {
           return `<tr>
             <td class="mono">${esc(r.day)}</td>
@@ -725,13 +1107,14 @@
   async function loadAlarms() {
     const st = state.alarms;
     const data = await api('/api/alarms', Object.assign({}, st.filters, { page: st.page }));
+    st.rows = Array.isArray(data.rows) ? data.rows : [];
     $('#alarms-meta').textContent = `共 ${fmtNum(data.total)} 条`;
     const tbody = $('#alarms-body');
-    if (!data.rows.length) {
+    if (!st.rows.length) {
       tbody.innerHTML = emptyRow(8, '没有符合条件的报警记录');
     } else {
-      tbody.innerHTML = data.rows.map((r) => `
-        <tr>
+      tbody.innerHTML = st.rows.map((r, idx) => `
+        <tr class="clickable" tabindex="0" data-alarm-index="${idx}">
           <td class="mono">${esc(r.time || '')}</td>
           <td class="mono num">${esc(r.eventId)}</td>
           <td>${esc(r.doorName || '—')}</td>
@@ -751,12 +1134,13 @@
   // ---------------- 权限组 ----------------
   async function loadAccess() {
     const data = await api('/api/access-groups');
+    const groups = Array.isArray(data.groups) ? data.groups : [];
     $('#access-groups-meta').textContent = `${data.totalGroups} 个权限组 · ${data.totalItems} 条门关联`;
     $('#access-items-meta').textContent = `${data.totalItems} 条`;
 
     const groupsBody = $('#access-groups-body');
-    groupsBody.innerHTML = data.groups.length ? data.groups.map((g) => `
-      <tr>
+    groupsBody.innerHTML = groups.length ? groups.map((g) => `
+      <tr class="clickable" tabindex="0" data-access-group-id="${esc(g.accessId)}">
         <td class="mono num">${esc(g.accessId)}</td>
         <td>${esc(g.accessName || '—')}</td>
         <td>${esc(g.note || '—')}</td>
@@ -765,11 +1149,13 @@
       </tr>`).join('') : emptyRow(5, '暂无权限组');
 
     const itemRows = [];
-    for (const g of data.groups) {
-      for (const it of g.items) itemRows.push(Object.assign({ accessId: g.accessId, accessName: g.accessName }, it));
+    for (const g of groups) {
+      for (const it of (g.items || [])) itemRows.push(Object.assign({ accessId: g.accessId, accessName: g.accessName }, it));
     }
-    $('#access-items-body').innerHTML = itemRows.length ? itemRows.map((it) => `
-      <tr>
+    state.accessGroups = groups;
+    state.accessItems = itemRows;
+    $('#access-items-body').innerHTML = itemRows.length ? itemRows.map((it, idx) => `
+      <tr class="clickable" tabindex="0" data-access-item-index="${idx}">
         <td class="mono num">${esc(it.accessId || '')}</td>
         <td>${esc(it.accessName || '—')}</td>
         <td class="mono num">${esc(it.doorId)}</td>
@@ -1135,13 +1521,20 @@
     const cardPreview = selectedCards.slice(0, 10)
       .map((c) => `${c.cardNo}${c.employeeName ? `(${c.employeeName})` : ''}`).join('、') +
       (selectedCards.length > 10 ? ` 等共 ${selectedCards.length} 张` : '');
-    const ok = window.confirm(
-      `确认向实体控制器批量下发卡数据？\n\n` +
-      `命令：DownloadCard（每张卡 × 每台控制器逐条发送，共 ${selectedCards.length * controllers.length} 条）\n` +
-      `卡片数：${selectedCards.length} 张（${cardPreview}）\n` +
-      `控制器（${controllers.length} 台）：${names}\n\n` +
-      '该操作将经旧门禁软件 UDP 接口依次向实体控制器写入卡数据，可能覆盖控制器内既有卡；不包含开门/关门/锁门/报警控制。'
-    );
+    const ok = await confirmDialog({
+      title: '确认批量下发卡数据？',
+      summary: `将通过旧门禁软件 UDP 接口向 ${controllers.length} 台实体控制器批量下发 ${selectedCards.length} 张卡片。`,
+      rows: [
+        ['命令', `DownloadCard（每张卡 × 每台控制器逐条发送，共 ${selectedCards.length * controllers.length} 条）`],
+        ['卡片数', `${selectedCards.length} 张`],
+        ['卡片预览', cardPreview],
+        ['控制器数', `${controllers.length} 台`],
+        ['控制器列表', names]
+      ],
+      warning: '该操作将经旧门禁软件 UDP 接口依次向实体控制器写入卡数据，可能覆盖控制器内既有卡；不包含开门/关门/锁门/报警等控制。请结合旧软件 TLog 核对结果。',
+      tone: 'danger',
+      confirmText: '确认下发'
+    });
     if (!ok) return;
     state.downloadBusy = true;
     syncDownloadButtons();
@@ -1165,41 +1558,83 @@
     }
   }
 
+  function updateUdpPill(st) {
+    const pill = $('#topbar-udp-pill');
+    if (!pill) return;
+    let cls = 'warn';
+    let text = 'UDP 待检测';
+    if (st) {
+      if (!st.enabled) {
+        cls = 'warn';
+        text = 'UDP 未启用';
+      } else if (st.accountError) {
+        cls = 'bad';
+        text = 'UDP 账号异常';
+      } else if (!st.selectedAccount) {
+        cls = 'warn';
+        text = 'UDP 未配置账号';
+      } else {
+        cls = 'udp-on';
+        text = 'UDP 下发就绪';
+      }
+    }
+    pill.className = 'status-pill ' + cls;
+    pill.innerHTML = `<i class="dot" aria-hidden="true"></i><span>${esc(text)}</span>`;
+  }
+
   function renderDownloadStatus() {
     const st = state.downloadStatus;
     const statusEl = $('#download-status');
     const hintEl = $('#download-hint');
+    updateUdpPill(st);
     if (!statusEl) return;
     if (!st) {
-      statusEl.textContent = '下发状态不可用，请点击“刷新状态”重试';
-      hintEl.hidden = true;
+      statusEl.innerHTML = '<div class="dl-status-grid"><div class="dl-kv"><div class="dl-k">下发状态</div><div class="dl-v"><span class="badge warn">状态不可用</span> <span class="meta">请点击“刷新状态”重试</span></div></div></div>';
+      if (hintEl) { hintEl.hidden = true; hintEl.textContent = ''; }
       syncDownloadButtons();
       return;
     }
     const p = st.port || {};
     const listen = st.listening || {};
     const account = st.selectedAccount;
-    statusEl.innerHTML =
-      `<span class="badge ${st.enabled ? 'ok' : 'warn'}">${st.enabled ? 'UDP 接口已就绪' : '未启用'}</span>` +
-      `<span class="meta">目标 ${esc(p.host || '—')}:${esc(p.port || '—')} · 应答端口 ${esc(p.responsePort || '—')} · 来源 ${esc(p.source || '—')} · 超时 ${esc(p.timeoutMs || '—')}ms · 重试 ${esc(p.retries === undefined ? '—' : p.retries)} 次</span>` +
-      `<span class="meta">监听检测：${listen.targetListening ? '已检测到' : '未检测到'}` +
-      `${listen.portListeners && listen.portListeners.length ? `（${esc(listen.portListeners.join('、'))}）` : ''}</span>` +
-      `<span class="meta">账号：${account ? esc(`${account.userCode} (UserID=${account.userId})`) : '—'} · 控制器 ${st.controllers ? st.controllers.length : 0} 台</span>`;
-    if (st.accountError) {
-      statusEl.innerHTML += ` <span class="badge bad">账号配置错误</span> <span class="meta">${esc(st.accountError)}</span>`;
-    }
+    const controllers = Array.isArray(st.controllers) ? st.controllers : [];
+    const listenerText = Array.isArray(listen.portListeners) && listen.portListeners.length
+      ? `（监听进程：${listen.portListeners.join('、')}）`
+      : '';
+    const statusBadge = st.enabled
+      ? '<span class="badge ok">UDP 接口已就绪</span>'
+      : '<span class="badge warn">未启用</span>';
+    const listenBadge = listen.targetListening
+      ? '<span class="badge ok">已检测到目标端口</span>'
+      : '<span class="badge warn">未检测到目标端口</span>';
+    const listenDesc = listen.detectionAvailable === false ? '本次未执行端口探测' : (listenerText || '');
+    const accountText = account
+      ? `${account.userCode || '—'} (UserID=${account.userId === undefined || account.userId === null ? '—' : account.userId})`
+      : '未选择账号';
+    statusEl.innerHTML = `<div class="dl-status-grid">
+      <div class="dl-kv"><div class="dl-k">接口状态</div><div class="dl-v">${statusBadge}</div></div>
+      <div class="dl-kv"><div class="dl-k">UDP 目标</div><div class="dl-v mono">${esc(p.host || '—')}:${p.port === undefined || p.port === null ? '—' : esc(p.port)}</div></div>
+      <div class="dl-kv"><div class="dl-k">应答端口</div><div class="dl-v mono">${p.responsePort === undefined || p.responsePort === null ? '—' : esc(p.responsePort)}</div></div>
+      <div class="dl-kv"><div class="dl-k">配置来源</div><div class="dl-v mono">${esc(p.source || '—')}</div></div>
+      <div class="dl-kv"><div class="dl-k">超时 / 重试</div><div class="dl-v mono">${p.timeoutMs === undefined || p.timeoutMs === null ? '—' : esc(p.timeoutMs)}ms / ${p.retries === undefined || p.retries === null ? '—' : esc(p.retries)} 次</div></div>
+      <div class="dl-kv"><div class="dl-k">监听检测</div><div class="dl-v">${listenBadge}${listenDesc ? ` <span class="meta">${esc(listenDesc)}</span>` : ''}</div></div>
+      <div class="dl-kv"><div class="dl-k">下发账号</div><div class="dl-v mono">${esc(accountText)}</div></div>
+      <div class="dl-kv"><div class="dl-k">控制器</div><div class="dl-v">${fmtNum(controllers.length)} 台</div></div>
+    </div>${st.accountError ? `<div class="callout bad" style="margin:10px 0 0"><span aria-hidden="true">⛔</span><div><strong>账号配置错误：</strong>${esc(st.accountError)}</div></div>` : ''}`;
     if (!st.enabled) {
-      hintEl.hidden = false;
-      hintEl.textContent = st.enableHint || '门禁软件控制接口未启用';
-    } else {
+      if (hintEl) {
+        hintEl.hidden = false;
+        hintEl.textContent = st.enableHint || '门禁软件控制接口未启用';
+      }
+    } else if (hintEl) {
       hintEl.hidden = true;
       hintEl.textContent = '';
     }
-    if (st.controllers) {
-      fillSelect($('#download-card-control'), st.controllers,
+    if (Array.isArray(st.controllers)) {
+      fillSelect($('#download-card-control'), controllers,
         (c) => String(c.controlId),
         (c) => `${c.name || '未命名'} (#${c.controlId})`);
-      renderBatchControllers(st.controllers);
+      renderBatchControllers(controllers);
     }
     syncDownloadButtons();
   }
@@ -1303,13 +1738,18 @@
     const isCards = cmd === 'DownloadCards';
     const label = isCards ? '下发全部卡' : '更新参数';
     const name = controller.name || '未命名控制器';
-    const ok = window.confirm(
-      `确认向实体控制器下发数据？\n\n` +
-      `命令：${cmd}（${isCards ? '下发全部卡到指定控制器' : '更新指定控制器参数'}）\n` +
-      `控制器：${name} (ControlID=${controller.controlId})\n` +
-      `Target：${name}\n\n` +
-      '该操作将经旧门禁软件 UDP 接口向实体控制器写入数据，可能覆盖控制器内既有卡/参数；不包含开门/关门/锁门/报警控制。'
-    );
+    const ok = await confirmDialog({
+      title: '确认向实体控制器下发数据？',
+      summary: `即将通过旧门禁软件 UDP 接口向控制器“${name}”发送 ${cmd} 命令。`,
+      rows: [
+        ['命令', `${cmd}（${isCards ? '下发全部卡到指定控制器' : '更新指定控制器参数'}）`],
+        ['控制器', `${name} (ControlID=${controller.controlId})`],
+        ['Target', name]
+      ],
+      warning: '该操作将经旧门禁软件 UDP 接口向实体控制器写入数据，可能覆盖控制器内既有卡/参数；不包含开门/关门/锁门/报警控制。',
+      tone: 'danger',
+      confirmText: '确认下发'
+    });
     if (!ok) return;
     await executeSingleDownload(isCards ? '/api/download/all-cards' : '/api/download/update',
       { controlId: controller.controlId }, `${label} [${name} #${controller.controlId}]`);
@@ -1328,12 +1768,17 @@
     const isCards = cmd === 'DownloadCards';
     const label = isCards ? '下发全部卡' : '更新参数';
     const listText = controllers.map((c) => `${c.name || '未命名'} (#${c.controlId})`).join('、');
-    const ok = window.confirm(
-      `确认向全部实体控制器逐台${label}？\n\n` +
-      `命令：${cmd}（每台控制器发送一条，共 ${controllers.length} 条）\n` +
-      `控制器：${listText}\n\n` +
-      '该操作将依次经旧门禁软件 UDP 接口向实体控制器写入数据，可能覆盖控制器内既有卡/参数；不包含开门/关门/锁门/报警控制。'
-    );
+    const ok = await confirmDialog({
+      title: `确认向全部实体控制器逐台${label}？`,
+      summary: `将逐台向 ${controllers.length} 台实体控制器${label}。`,
+      rows: [
+        ['命令', `${cmd}（每台控制器发送一条，共 ${controllers.length} 条）`],
+        ['控制器列表', listText]
+      ],
+      warning: '该操作将依次经旧门禁软件 UDP 接口向实体控制器写入数据，可能覆盖控制器内既有卡/参数；不包含开门/关门/锁门/报警控制。',
+      tone: 'danger',
+      confirmText: '确认下发'
+    });
     if (!ok) return;
     state.downloadBusy = true;
     syncDownloadButtons();
@@ -1398,10 +1843,95 @@
       : '<span class="badge bad">error</span>';
   }
 
+  function errorSummaryFromRows(rows, total) {
+    const list = Array.isArray(rows) ? rows : [];
+    const summary = {
+      total: total === undefined || total === null ? list.length : (Number(total) || 0),
+      error: 0,
+      warn: 0,
+      client: 0
+    };
+    for (const r of list) {
+      if (!r) continue;
+      if (r.level === 'warn') summary.warn += 1;
+      else summary.error += 1;
+      if (r.source === 'client') summary.client += 1;
+    }
+    return summary;
+  }
+
+  function renderErrorSummary(summary) {
+    const el = $('#error-logs-summary');
+    if (!el || !summary) return;
+    el.innerHTML = `
+      <div class="err-stat"><span>日志总数（未筛选）</span><strong>${fmtNum(summary.total)}</strong></div>
+      <div class="err-stat bad"><span>error 级别</span><strong>${fmtNum(summary.error)}</strong></div>
+      <div class="err-stat warn"><span>warn 级别</span><strong>${fmtNum(summary.warn)}</strong></div>
+      <div class="err-stat info"><span>前端上报（client）</span><strong>${fmtNum(summary.client)}</strong></div>`;
+  }
+
+  async function fetchErrorSummary() {
+    const first = await api('/api/error-logs', { page: 1, pageSize: 200 });
+    const all = Array.isArray(first.rows) ? first.rows.slice() : [];
+    const totalPages = Math.min(Math.max(1, Number(first.totalPages) || 1), 3);
+    for (let p = 2; p <= totalPages; p += 1) {
+      const next = await api('/api/error-logs', { page: p, pageSize: 200 });
+      if (Array.isArray(next.rows)) all.push(...next.rows);
+    }
+    return errorSummaryFromRows(all, first.total === undefined || first.total === null ? all.length : first.total);
+  }
+
+  function errorDetailText(r) {
+    let ctxText;
+    try {
+      ctxText = JSON.stringify(r.context || {}, null, 2);
+    } catch (err) {
+      ctxText = '（上下文无法序列化）';
+    }
+    const lines = [
+      `ID: ${r.id}`,
+      `时间: ${fmtLogTime(r.time)} (${r.time})`,
+      `级别: ${r.level}`,
+      `来源: ${r.source}`
+    ];
+    if (r.requestId) lines.push(`请求ID: ${r.requestId}`);
+    lines.push(`消息: ${r.message || ''}`);
+    lines.push(`堆栈:\n${r.stack || '（无堆栈）'}`);
+    lines.push(`上下文:\n${ctxText}`);
+    return lines.join('\n');
+  }
+
+  async function copyTextToClipboard(text) {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (err) { /* fall through to execCommand fallback */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.left = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return !!ok;
+    } catch (err) {
+      return false;
+    }
+  }
+
   function renderErrorLogs() {
     const st = state.errors;
     const data = st.data;
     if (!data) return;
+    renderErrorSummary(st.summary || errorSummaryFromRows(data.rows, data.total));
     $('#error-logs-meta').textContent = `共 ${fmtNum(data.total)} 条（内存最近 500 条）`;
     const tbody = $('#error-logs-body');
     if (!data.rows.length) {
@@ -1432,6 +1962,7 @@
                 <span>ID ${esc(r.id)}</span>
                 <span>原始时间 ${esc(r.time)}</span>
                 ${r.requestId ? `<span>请求ID ${esc(r.requestId)}</span>` : ''}
+                <button type="button" class="btn sm" data-copy-error-id="${esc(id)}">复制详情</button>
               </div>
               <div class="error-detail-label">堆栈（只读）</div>
               <pre class="error-pre">${esc(r.stack || '（无堆栈）')}</pre>
@@ -1452,8 +1983,12 @@
 
   async function loadErrorLogs() {
     const st = state.errors;
-    const data = await api('/api/error-logs', Object.assign({}, st.filters, { page: st.page }));
+    const [data, summary] = await Promise.all([
+      api('/api/error-logs', Object.assign({}, st.filters, { page: st.page })),
+      fetchErrorSummary().catch(() => null)
+    ]);
     st.data = data;
+    st.summary = summary || errorSummaryFromRows(data.rows, data.total);
     if (st.expandedId !== null && !data.rows.some((r) => String(r.id) === String(st.expandedId))) {
       st.expandedId = null;
     }
@@ -1475,7 +2010,75 @@
     renderErrorLogs();
   }
 
+  // ---------------- 侧栏 / 响应式导航 ----------------
+  const SIDEBAR_STORAGE_KEY = 'access-control.ui.sidebarCollapsed';
+
+  function readSidebarCollapsed() {
+    try { return localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1'; } catch (err) { return false; }
+  }
+
+  function persistSidebarCollapsed(collapsed) {
+    try { localStorage.setItem(SIDEBAR_STORAGE_KEY, collapsed ? '1' : '0'); } catch (err) { /* ignore */ }
+  }
+
+  function applySidebarCollapsed(collapsed) {
+    const sidebar = $('#sidebar');
+    const toggle = $('#sidebar-toggle');
+    if (!sidebar) return;
+    sidebar.classList.toggle('collapsed', !!collapsed);
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      toggle.title = collapsed ? '展开侧栏' : '折叠侧栏';
+      toggle.setAttribute('aria-label', collapsed ? '展开侧栏' : '折叠侧栏');
+      const text = toggle.querySelector('.sb-toggle-text');
+      if (text) text.textContent = collapsed ? '展开侧栏' : '折叠侧栏';
+    }
+  }
+
+  function openMobileNav() {
+    const sidebar = $('#sidebar');
+    const backdrop = $('#sidebar-backdrop');
+    const btn = $('#mobile-menu-btn');
+    if (sidebar) sidebar.classList.add('mobile-open');
+    if (backdrop) {
+      backdrop.hidden = false;
+      backdrop.classList.add('open');
+    }
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'true');
+      btn.setAttribute('aria-label', '关闭导航');
+    }
+  }
+
+  function closeMobileNav() {
+    const sidebar = $('#sidebar');
+    const backdrop = $('#sidebar-backdrop');
+    const btn = $('#mobile-menu-btn');
+    if (sidebar) sidebar.classList.remove('mobile-open');
+    if (backdrop) {
+      backdrop.hidden = true;
+      backdrop.classList.remove('open');
+    }
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+      btn.setAttribute('aria-label', '打开导航');
+    }
+  }
+
   // ---------------- 导航 / 表单 ----------------
+  const VIEW_TITLES = {
+    overview: '概览',
+    events: '进出记录',
+    employees: '人员',
+    cards: '卡片',
+    reports: '报表',
+    alarms: '报警',
+    access: '权限组',
+    schedule: '时段 / 节假日',
+    dict: '部门 / 职位',
+    doors: '门 / 设备与数据下发',
+    errors: '错误日志'
+  };
   const loaders = {
     overview: loadOverview,
     events: loadEvents,
@@ -1495,6 +2098,9 @@
     state.view = view;
     $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
     $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + view));
+    const titleEl = $('#topbar-title');
+    if (titleEl) titleEl.textContent = VIEW_TITLES[view] || view;
+    closeMobileNav();
     run(loaders[view]);
   }
 
@@ -1566,8 +2172,50 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    applySidebarCollapsed(readSidebarCollapsed());
+    const sidebarToggle = $('#sidebar-toggle');
+    if (sidebarToggle) {
+      sidebarToggle.addEventListener('click', () => {
+        const sidebar = $('#sidebar');
+        const next = !(sidebar && sidebar.classList.contains('collapsed'));
+        applySidebarCollapsed(next);
+        persistSidebarCollapsed(next);
+      });
+    }
+    const mobileMenuBtn = $('#mobile-menu-btn');
+    if (mobileMenuBtn) {
+      mobileMenuBtn.addEventListener('click', () => {
+        const sidebar = $('#sidebar');
+        if (sidebar && sidebar.classList.contains('mobile-open')) closeMobileNav();
+        else openMobileNav();
+      });
+    }
+    const sidebarBackdrop = $('#sidebar-backdrop');
+    if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeMobileNav);
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 720) closeMobileNav();
+    });
+
+    const boundaryBtn = $('#btn-boundary-info');
+    if (boundaryBtn) boundaryBtn.addEventListener('click', openBoundaryInfo);
+
     $$('#tabs button').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
     $$('[data-goto]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.goto)));
+
+    wireClickableRows('overview-recent', 'tr[data-overview-event-id]', (tr) => openEventById(tr.dataset.overviewEventId));
+    wireClickableRows('events-body', 'tr[data-event-id]', (tr) => openEventById(tr.dataset.eventId));
+    wireClickableRows('alarms-body', 'tr[data-alarm-index]', (tr) => {
+      const row = state.alarms.rows[Number(tr.dataset.alarmIndex)];
+      if (row) openDetailDrawer(`报警记录 #${row.eventId}`, alarmDetailHtml(row));
+    });
+    wireClickableRows('access-groups-body', 'tr[data-access-group-id]', (tr) => {
+      const g = state.accessGroups.find((x) => String(x.accessId) === String(tr.dataset.accessGroupId));
+      if (g) openDetailDrawer(`权限组 #${g.accessId}`, accessGroupDetailHtml(g));
+    });
+    wireClickableRows('access-items-body', 'tr[data-access-item-index]', (tr) => {
+      const it = state.accessItems[Number(tr.dataset.accessItemIndex)];
+      if (it) openDetailDrawer(`门关联 #${it.doorId}`, accessItemDetailHtml(it));
+    });
 
     wireFilterForm('events-form', 'events', 'events-reset');
     wireFilterForm('employees-form', 'employees', 'employees-reset');
@@ -1582,18 +2230,25 @@
 
     $('#error-logs-refresh').addEventListener('click', () => run(loadErrorLogs));
     $('#error-logs-export').addEventListener('click', () => run(exportErrorLogs));
-    $('#error-logs-clear').addEventListener('click', () => {
-      const ok = window.confirm(
-        '确认清空全部错误日志？\n\n' +
-        '此操作不可恢复：将清空内存中的最近 500 条日志，并删除 logs/ 目录下全部受管 error-YYYY-MM-DD.log 文件。\n' +
-        '清空动作会在当日日志文件中保留一条操作记录（不在当前页面列表中显示）。'
-      );
+    $('#error-logs-clear').addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: '确认清空全部错误日志？',
+        summary: '即将清空错误日志，此操作不可恢复。',
+        rows: [
+          ['影响范围', '清空内存中的最近 500 条日志，并删除 logs/ 目录下全部受管 error-YYYY-MM-DD.log 文件'],
+          ['保留说明', '清空动作会在当日日志文件中保留一条操作记录（不在当前页面列表中显示）']
+        ],
+        warning: '日志清空后无法恢复，请先确认是否需要导出 CSV。',
+        tone: 'danger',
+        confirmText: '确认清空'
+      });
       if (!ok) return;
       run(async () => {
         const data = await apiSend('/api/error-logs', 'DELETE');
         showNotice(data.message || '错误日志已清空');
         state.errors.expandedId = null;
         state.errors.page = 1;
+        state.errors.summary = null;
         await loadErrorLogs();
       });
     });
@@ -1608,6 +2263,21 @@
       showNotice('已发送一条前端测试错误，请稍后点击“刷新”查看（页面不会崩溃）');
     });
     $('#error-logs-body').addEventListener('click', (e) => {
+      const copyBtn = e.target.closest('button[data-copy-error-id]');
+      if (copyBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = copyBtn.dataset.copyErrorId;
+        const rows = state.errors.data && Array.isArray(state.errors.data.rows) ? state.errors.data.rows : [];
+        const row = rows.find((r) => String(r.id) === String(id));
+        if (!row) return;
+        copyBtn.disabled = true;
+        copyTextToClipboard(errorDetailText(row)).then((ok) => {
+          if (ok) showNotice('已复制错误详情到剪贴板');
+          else showError('复制失败，请展开后手动选择文本复制');
+        }).finally(() => { copyBtn.disabled = false; });
+        return;
+      }
       const tr = e.target.closest('tr.error-row[data-error-id]');
       if (!tr) return;
       toggleErrorDetail(tr.dataset.errorId);
@@ -1632,6 +2302,25 @@
     const createForm = $('#employee-create-form');
     const createError = $('#employee-create-error');
     let createEndDateManual = false;
+
+    function openCreatePanel() {
+      createPanel.hidden = false;
+      const backdrop = $('#employee-create-backdrop');
+      if (backdrop) backdrop.hidden = false;
+      setFormError(createError, '');
+      initCreateFormDefaults();
+      const first = createForm.querySelector('input[name="employeeName"]');
+      if (first) first.focus();
+    }
+
+    function closeCreatePanel() {
+      createForm.reset();
+      createEndDateManual = false;
+      createPanel.hidden = true;
+      const backdrop = $('#employee-create-backdrop');
+      if (backdrop) backdrop.hidden = true;
+      setFormError(createError, '');
+    }
 
     function setCreateDeptDefault() {
       const sel = createForm.elements.deptId;
@@ -1696,20 +2385,21 @@
     });
 
     $('#employee-create-toggle').addEventListener('click', () => {
-      createPanel.hidden = !createPanel.hidden;
-      if (!createPanel.hidden) {
-        setFormError(createError, '');
-        initCreateFormDefaults();
-        const first = createForm.querySelector('input[name="employeeName"]');
-        if (first) first.focus();
-      }
+      if (createPanel.hidden) openCreatePanel();
+      else closeCreatePanel();
     });
-    $('#employee-create-cancel').addEventListener('click', () => {
-      createForm.reset();
-      createEndDateManual = false;
-      createPanel.hidden = true;
-      setFormError(createError, '');
-    });
+    const quickAddEmpBtn = $('#quick-add-emp');
+    if (quickAddEmpBtn) {
+      quickAddEmpBtn.addEventListener('click', () => {
+        switchView('employees');
+        openCreatePanel();
+      });
+    }
+    const createCloseBtn = $('#employee-create-close');
+    if (createCloseBtn) createCloseBtn.addEventListener('click', closeCreatePanel);
+    const createBackdrop = $('#employee-create-backdrop');
+    if (createBackdrop) createBackdrop.addEventListener('click', closeCreatePanel);
+    $('#employee-create-cancel').addEventListener('click', closeCreatePanel);
     createForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const codeInput = createForm.elements.employeeCode;
@@ -1726,9 +2416,7 @@
           const data = await apiSend('/api/employees', 'POST', readForm(createForm));
           showNotice(`已新增员工 #${data.employeeId}（工号 ${data.employeeCode}，姓名 ${data.employeeName || '（无姓名）'}）` +
             (data.reusedDeletedRow ? '，复用了软删除空行' : '') + `；${data.log || '已写 TLog'}`);
-          createForm.reset();
-          createPanel.hidden = true;
-          createEndDateManual = false;
+          closeCreatePanel();
           const q = data.employeeName || '';
           const filterForm = document.getElementById('employees-form');
           if (filterForm) {
@@ -1746,7 +2434,7 @@
     });
 
     // 人员行操作：编辑 / 删除
-    $('#employees-body').addEventListener('click', (e) => {
+    $('#employees-body').addEventListener('click', async (e) => {
       const editBtn = e.target.closest('button[data-edit-id]');
       if (editBtn) {
         openEmployeeEdit(editBtn.dataset.editId);
@@ -1758,10 +2446,20 @@
       const name = btn.dataset.employeeName || '（空）';
       const code = btn.dataset.employeeCode || '（空）';
       const card = btn.dataset.cardNo || '（无）';
-      const ok = window.confirm(
-        `确认删除该员工？\n\n姓名：${name}\n工号：${code}\n卡号：${card}\n员工ID：${id}\n\n` +
-        '方式：软删除（Deleted=1、EmpEnable=0，清空工号/姓名/卡号/部门/备注并写入 TLog），不会物理删除，也不会修改门禁设备。'
-      );
+      const ok = await confirmDialog({
+        title: '确认删除员工？',
+        summary: `即将软删除员工 #${id}，并写入 TLog。`,
+        rows: [
+          ['员工ID', id],
+          ['姓名', name],
+          ['工号', code],
+          ['卡号', card],
+          ['删除方式', '软删除（Deleted=1、EmpEnable=0，清空工号/姓名/卡号/部门/备注并写入 TLog）']
+        ],
+        warning: '不会物理删除，也不会修改门禁设备；删除后旧 AccessMain 需人工重启才会重新加载。',
+        tone: 'danger',
+        confirmText: '确认删除'
+      });
       if (!ok) return;
       doAction('删除失败', async () => {
         btn.disabled = true;
@@ -1810,31 +2508,75 @@
         }
       });
     });
-    $('#employee-toggle-status').addEventListener('click', () => {
+    $('#employee-toggle-status').addEventListener('click', async () => {
       const row = state.employees.rows.find((r) => String(r.employeeId) === String(editForm.elements.employeeId.value));
       if (!row) return;
       const target = !row.empEnable;
-      doAction(target ? '启用失败' : '停用失败', async () => {
-        const data = await apiSend(`/api/employees/${encodeURIComponent(row.employeeId)}/status`, 'POST', { enabled: target });
-        showNotice(data.message || '状态已更新');
-        closeEmployeeEdit();
-        await loadEmployees();
+      const actionLabel = target ? '启用' : '停用';
+      const ok = await confirmDialog({
+        title: `确认${actionLabel}该员工？`,
+        summary: `即将${actionLabel}员工 #${row.employeeId}（${row.employeeName || '未命名'}）。`,
+        rows: [
+          ['员工ID', row.employeeId],
+          ['姓名', row.employeeName || '（空）'],
+          ['工号', row.employeeCode || '（空）'],
+          ['当前状态', `${row.state || row.stateCode || '—'}（EmpEnable=${row.empEnable ? 1 : 0}）`],
+          ['目标状态', target ? '启用（EmpEnable=1）' : '停用（EmpEnable=0，等价旧软件“注销”）']
+        ],
+        warning: '将立即写入 TEmployee 并记录 TLog；旧 AccessMain 需人工重启后才会重新加载，不会直接修改门禁控制器。',
+        tone: target ? 'warn' : 'danger',
+        confirmText: `确认${actionLabel}`
       });
+      if (!ok) return;
+      const btn = $('#employee-toggle-status');
+      if (btn) btn.disabled = true;
+      try {
+        await doAction(target ? '启用失败' : '停用失败', async () => {
+          const data = await apiSend(`/api/employees/${encodeURIComponent(row.employeeId)}/status`, 'POST', { enabled: target });
+          showNotice(data.message || '状态已更新');
+          closeEmployeeEdit();
+          await loadEmployees();
+        });
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
-    $('#employee-toggle-blacklist').addEventListener('click', () => {
+    $('#employee-toggle-blacklist').addEventListener('click', async () => {
       const row = state.employees.rows.find((r) => String(r.employeeId) === String(editForm.elements.employeeId.value));
       if (!row) return;
       const target = !row.blacklisted;
-      doAction(target ? '移入黑名单失败' : '移出黑名单失败', async () => {
-        const data = await apiSend(`/api/employees/${encodeURIComponent(row.employeeId)}/blacklist`, 'POST', { blacklisted: target });
-        showNotice(data.message || '黑名单状态已更新');
-        closeEmployeeEdit();
-        await loadEmployees();
+      const actionLabel = target ? '移入黑名单' : '移出黑名单';
+      const ok = await confirmDialog({
+        title: `确认${actionLabel}？`,
+        summary: `即将把员工 #${row.employeeId}（${row.employeeName || '未命名'}）${actionLabel}。`,
+        rows: [
+          ['员工ID', row.employeeId],
+          ['姓名', row.employeeName || '（空）'],
+          ['工号', row.employeeCode || '（空）'],
+          ['当前黑名单', row.blacklisted ? '是（isBlackCard=1）' : '否（isBlackCard=0）'],
+          ['目标黑名单', target ? '是（isBlackCard=1）' : '否（isBlackCard=0）']
+        ],
+        warning: '将立即写入 TEmployee.isBlackCard 并记录 TLog；旧 AccessMain 需人工重启后才会重新加载，不会直接修改门禁控制器。',
+        tone: target ? 'danger' : 'warn',
+        confirmText: `确认${actionLabel}`
       });
+      if (!ok) return;
+      const btn = $('#employee-toggle-blacklist');
+      if (btn) btn.disabled = true;
+      try {
+        await doAction(target ? '移入黑名单失败' : '移出黑名单失败', async () => {
+          const data = await apiSend(`/api/employees/${encodeURIComponent(row.employeeId)}/blacklist`, 'POST', { blacklisted: target });
+          showNotice(data.message || '黑名单状态已更新');
+          closeEmployeeEdit();
+          await loadEmployees();
+        });
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     });
 
     // 卡片操作
-    $('#cards-body').addEventListener('click', (e) => {
+    $('#cards-body').addEventListener('click', async (e) => {
       const changeBtn = e.target.closest('button[data-card-change-id]');
       if (changeBtn) {
         openCardModal(changeBtn.dataset.cardChangeId);
@@ -1845,7 +2587,19 @@
       const id = unbindBtn.dataset.cardUnbindId;
       const name = unbindBtn.dataset.employeeName || '（空）';
       const card = unbindBtn.dataset.cardNo || '';
-      const ok = window.confirm(`确认解绑员工 #${id}（${name}）的卡片 ${card}？\n\n将清空 TEmployee.CardNo 并写入 TLog，不会修改门禁设备。`);
+      const ok = await confirmDialog({
+        title: '确认解绑卡片？',
+        summary: `即将清空员工 #${id}（${name}）的卡号。`,
+        rows: [
+          ['员工ID', id],
+          ['持有人', name],
+          ['卡号', card || '（空）'],
+          ['操作', '清空 TEmployee.CardNo 并写入 TLog']
+        ],
+        warning: '不会修改门禁设备或控制器；旧 AccessMain 需人工重启后才会重新加载。',
+        tone: 'danger',
+        confirmText: '确认解绑'
+      });
       if (!ok) return;
       doAction('解绑失败', async () => {
         unbindBtn.disabled = true;
@@ -1908,7 +2662,7 @@
         await loadDownloadStatus();
       });
     });
-    $('#download-card-form').addEventListener('submit', (e) => {
+    $('#download-card-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.currentTarget;
       const cardNo = form.elements.cardNo.value.trim();
@@ -1932,13 +2686,18 @@
         }
         targetText = `${controller.name || '未命名控制器'} (ControlID=${controlId}, Target=${controller.name || ''})`;
       }
-      const ok = window.confirm(
-        `确认向实体控制器下发数据？\n\n` +
-        `命令：DownloadCard（下发指定卡）\n` +
-        `卡号：${cardNo}\n` +
-        `控制器：${targetText}\n\n` +
-        '该操作将经旧门禁软件 UDP 接口向实体控制器写入卡数据；不包含开门/关门/锁门/报警控制。'
-      );
+      const ok = await confirmDialog({
+        title: '确认向实体控制器下发数据？',
+        summary: `即将通过旧门禁软件 UDP 接口发送 DownloadCard 命令（卡号 ${cardNo}）。`,
+        rows: [
+          ['命令', 'DownloadCard（下发指定卡）'],
+          ['卡号', cardNo],
+          ['控制器', targetText]
+        ],
+        warning: '该操作将经旧门禁软件 UDP 接口向实体控制器写入卡数据，可能覆盖控制器内既有卡；不包含开门/关门/锁门/报警控制。',
+        tone: 'danger',
+        confirmText: '确认下发'
+      });
       if (!ok) return;
       executeSingleDownload('/api/download/card', { controlId, cardNo },
         `下发指定卡 ${cardNo} [${controlId === 0 ? '全部控制器' : targetText}]`);
@@ -2044,7 +2803,7 @@
         await loadDict();
       });
     });
-    $('#departments-body').addEventListener('click', (e) => {
+    $('#departments-body').addEventListener('click', async (e) => {
       const editBtn = e.target.closest('button[data-dept-edit-id]');
       if (editBtn) {
         openDeptEdit(editBtn.dataset.deptEditId);
@@ -2054,7 +2813,20 @@
       if (!delBtn) return;
       const id = delBtn.dataset.deptDeleteId;
       const name = delBtn.dataset.deptName || '';
-      if (!window.confirm(`确认删除部门 #${id}（${name}）？\n\n仅当未被员工/用户部门范围引用时允许物理删除（TDeptA 无软删除列），并写入 TLog。`)) return;
+      const ok = await confirmDialog({
+        title: '确认删除部门？',
+        summary: `即将物理删除部门 #${id}（${name || '未命名'}），并写入 TLog。`,
+        rows: [
+          ['部门ID', id],
+          ['部门名称', name || '（空）'],
+          ['限制', '仅未被员工 / 用户部门范围引用时允许物理删除'],
+          ['影响', 'TDeptA 无软删除列，物理删除不可恢复']
+        ],
+        warning: '删除后旧 AccessMain 需人工重启才会重新加载；若仍被引用，接口会返回 409 并拒绝删除。',
+        tone: 'danger',
+        confirmText: '确认删除'
+      });
+      if (!ok) return;
       doAction('删除部门失败', async () => {
         const data = await apiSend('/api/departments/' + encodeURIComponent(id), 'DELETE');
         showNotice((data.message || '已删除部门') + `；${data.log || ''}`);
@@ -2096,7 +2868,7 @@
         await loadDict();
       });
     });
-    $('#jobs-body').addEventListener('click', (e) => {
+    $('#jobs-body').addEventListener('click', async (e) => {
       const editBtn = e.target.closest('button[data-job-edit-id]');
       if (editBtn) {
         openJobEdit(editBtn.dataset.jobEditId);
@@ -2106,7 +2878,20 @@
       if (!delBtn) return;
       const id = delBtn.dataset.jobDeleteId;
       const name = delBtn.dataset.jobName || '';
-      if (!window.confirm(`确认删除职位 #${id}（${name}）？\n\n仅当未被员工引用时允许物理删除（TJob 无软删除列），并写入 TLog。`)) return;
+      const ok = await confirmDialog({
+        title: '确认删除职位？',
+        summary: `即将物理删除职位 #${id}（${name || '未命名'}），并写入 TLog。`,
+        rows: [
+          ['职位ID', id],
+          ['职位名称', name || '（空）'],
+          ['限制', '仅未被员工引用时允许物理删除'],
+          ['影响', 'TJob 无软删除列，物理删除不可恢复']
+        ],
+        warning: '删除后旧 AccessMain 需人工重启才会重新加载；若仍被引用，接口会返回 409 并拒绝删除。',
+        tone: 'danger',
+        confirmText: '确认删除'
+      });
+      if (!ok) return;
       doAction('删除职位失败', async () => {
         const data = await apiSend('/api/jobs/' + encodeURIComponent(id), 'DELETE');
         showNotice((data.message || '已删除职位') + `；${data.log || ''}`);
@@ -2134,6 +2919,73 @@
         await loadMeta();
         await loadDict();
       });
+    });
+
+    // 通用详情抽屉 / 确认弹窗 / Esc 分层关闭
+    const detailDrawer = $('#detail-drawer');
+    const detailDrawerClose = $('#detail-drawer-close');
+    if (detailDrawerClose) detailDrawerClose.addEventListener('click', closeDetailDrawer);
+    if (detailDrawer) {
+      detailDrawer.addEventListener('click', (e) => {
+        if (e.target === detailDrawer) closeDetailDrawer();
+      });
+    }
+
+    const confirmModal = $('#confirm-modal');
+    const confirmOk = $('#confirm-ok');
+    const confirmCancel = $('#confirm-cancel');
+    const confirmClose = $('#confirm-close');
+    if (confirmOk) confirmOk.addEventListener('click', () => settleConfirm(true));
+    if (confirmCancel) confirmCancel.addEventListener('click', () => settleConfirm(false));
+    if (confirmClose) confirmClose.addEventListener('click', () => settleConfirm(false));
+    if (confirmModal) {
+      confirmModal.addEventListener('click', (e) => {
+        if (e.target === confirmModal) settleConfirm(false);
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (confirmModal && !confirmModal.hidden) {
+        e.preventDefault();
+        settleConfirm(false);
+        return;
+      }
+      if (editModal && !editModal.hidden) {
+        e.preventDefault();
+        closeEmployeeEdit();
+        return;
+      }
+      if (cardModal && !cardModal.hidden) {
+        e.preventDefault();
+        closeCardModal();
+        return;
+      }
+      if (deptModal && !deptModal.hidden) {
+        e.preventDefault();
+        deptModal.hidden = true;
+        return;
+      }
+      if (jobModal && !jobModal.hidden) {
+        e.preventDefault();
+        jobModal.hidden = true;
+        return;
+      }
+      if (createPanel && !createPanel.hidden) {
+        e.preventDefault();
+        closeCreatePanel();
+        return;
+      }
+      if (detailDrawer && !detailDrawer.hidden) {
+        e.preventDefault();
+        closeDetailDrawer();
+        return;
+      }
+      const sidebar = $('#sidebar');
+      if (sidebar && sidebar.classList.contains('mobile-open')) {
+        e.preventDefault();
+        closeMobileNav();
+      }
     });
 
     applyDefaultReportFilters();
